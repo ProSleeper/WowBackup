@@ -219,12 +219,25 @@
                 <Border Style="{StaticResource Card}">
                     <StackPanel>
                         <TextBlock Style="{StaticResource CardTitle}" Text="{Binding [BackupHeader], Source={x:Static c:Loc.Current}}" />
-                        <TextBlock Text="{Binding [ComingSoon], Source={x:Static c:Loc.Current}}" Foreground="{StaticResource Muted}" Margin="0,4,0,10" />
-                        <WrapPanel>
-                            <Button Style="{StaticResource Primary}" IsEnabled="False"
+                        <TextBlock Text="{Binding [BackupHelp], Source={x:Static c:Loc.Current}}" Foreground="{StaticResource Muted}"
+                                   TextWrapping="Wrap" Margin="0,4,0,10" />
+                        <DockPanel>
+                            <TextBlock DockPanel.Dock="Left" VerticalAlignment="Center" Margin="0,0,12,0" MinWidth="98"
+                                       Text="{Binding [Memo], Source={x:Static c:Loc.Current}}" />
+                            <TextBox x:Name="MemoBox" Padding="6,5" BorderBrush="#D0D5DC" MaxLength="100" />
+                        </DockPanel>
+                        <TextBlock Margin="110,3,0,0" FontSize="12" Foreground="{StaticResource Muted}" TextWrapping="Wrap"
+                                   Text="{Binding [MemoHint], Source={x:Static c:Loc.Current}}" />
+                        <WrapPanel Margin="0,12,0,0">
+                            <Button x:Name="BackupButton" Style="{StaticResource Primary}" Click="OnBackup"
                                     Content="{Binding [BackupNow], Source={x:Static c:Loc.Current}}" />
+                            <Button x:Name="CancelButton" Click="OnCancel" Visibility="Collapsed"
+                                    Content="{Binding [Cancel], Source={x:Static c:Loc.Current}}" />
                             <Button IsEnabled="False" Content="{Binding [Restore], Source={x:Static c:Loc.Current}}" />
                         </WrapPanel>
+                        <ProgressBar x:Name="BackupProgressBar" Height="6" Margin="0,12,0,0" Minimum="0" Maximum="100"
+                                     Visibility="Collapsed" Foreground="{StaticResource Accent}" BorderThickness="0" Background="#E6E9ED" />
+                        <TextBlock x:Name="BackupStatusText" Margin="0,8,0,0" TextWrapping="Wrap" />
                     </StackPanel>
                 </Border>
             </StackPanel>

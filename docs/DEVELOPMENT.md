@@ -15,7 +15,8 @@ wow-backup/
       FolderPicker.cs     탐색기 스타일 폴더 선택 창 (IFileOpenDialog), 실패 시 옛 FolderBrowserDialog
       BackupTargets.cs    백업 대상 훑기: AddOns(.toc 제목·버전·크기), WTF 계정→서버→캐릭터, 크기 합계
       Credentials.cs      비밀번호 하나 → 서버 비밀번호 + 저장소 비밀번호 (v1), .htpasswd 줄, DPAPI 저장
-      ResticRepo.cs       저장소 연결 확인(HTTP 확인 → restic), 저장소 만들기, restic 실행(환경 변수로 비밀번호 전달)
+      ResticRepo.cs       저장소 연결 확인(HTTP 확인 → restic), 저장소 만들기, 백업(--json 진행률·취소), restic 실행
+      GameGuard.cs        WoW 실행 중인지 확인 (이름이 Wow로 시작, 실행 파일이 _forever_ 안)
       ResticBundle.cs     내장 restic 풀기·해시 확인
     Resources/            fetch-restic.ps1이 만드는 restic.exe.gz / .sha256 / .version (git 제외)
   server/                 맥 서버 설정 (9단계에서 작성)
@@ -68,6 +69,27 @@ master = PBKDF2-HMAC-SHA256(비밀번호, salt = "wow-backup/v1/" + 소문자 �
 - 지금은 모든 restic 명령에 `--no-cache` (PC방에 캐시를 남기지 않으려고). 5단계에서 큰 저장소 속도가 문제면
   `%TEMP%\WowBackup\cache`를 쓰고 종료 시 지우는 방식으로 바꿀 것.
 
+## 백업 동작 (5단계)
+
+- 순서: 폴더·restic·입력 확인 → **WoW 실행 중이면 막음** → HTTP로 서버·저장소 확인 → `restic backup --json`.
+- 작업 폴더를 `_forever_`로 두고 `Interface\AddOns`, `WTF`를 상대 경로로 넘기지만, **restic은 스냅샷에 절대 경로를 저장**한다
+  (예: `C:\...\_forever_\WTF`, 트리 안에서는 `/C/.../_forever_/WTF`). 다른 PC로 복원(7·8단계)할 때는
+  스냅샷의 `paths`에서 `_forever_` 위치를 알아내 `restic restore <id>:<그 경로> --target ...` 식으로 하위 트리를 풀 것.
+- 태그: `wowbackup`, `manual`, 메모가 있으면 `memo:<메모>` (쉼표는 restic 태그 구분자라 공백으로 바꿈, 최대 100자).
+  6단계 보관 정책은 `memo:` 태그가 있는 스냅샷을 지우지 않는다.
+- 호스트 이름은 PC 이름 그대로(어느 PC에서 백업했는지 보이게). 그래서 6단계 `forget`은 PC별로 묶이지 않게
+  `--group-by ''`(또는 태그 기준)로 실행해야 한다.
+- 진행률: `RESTIC_PROGRESS_FPS=4`, `status` 메시지의 `percent_done`·`files_done/total_files`·`bytes_done/total_bytes`.
+  결과는 `summary`의 `snapshot_id`, `files_new/changed/unmodified`, `data_added_packed`(실제로 올린 양), `total_duration`.
+- 종료 코드 3 = 스냅샷은 만들었지만 일부 파일을 못 읽음 → "읽지 못한 파일이 n개" 경고와 함께 완료로 표시.
+- **취소**: restic 프로세스를 강제로 끝내고 `restic unlock`을 실행한다. 그런데 윈도우에서는 **잠금이 남는다**
+  (unlock이 죽은 프로세스의 잠금으로 판단하지 못함, restic은 30분 지나야 오래된 잠금으로 봄).
+  백업끼리는 서로 막지 않아서(공유 잠금) 바로 다시 백업할 수 있음을 확인했다. 하지만 **6단계 forget/prune은 배타 잠금이라 막힌다**
+  → 잠금 내용(`restic list locks`, `restic cat lock <id>`의 hostname·pid)을 보고 이 PC의 끝난 프로세스 잠금만 있으면
+  `unlock --remove-all`로 지우는 처리가 필요.
+- 취소한 백업이 올린 데이터는 인덱스가 저장되지 않아 다음 백업 때 다시 올라간다(600MB 재업로드 확인). 남은 조각은 6단계 prune이 정리.
+- 창을 닫으면 진행 중인 restic도 끝낸다.
+
 ## 개발용 서버 쓰는 법
 
 1. `.\tools\build.ps1` 후 `dist\WowBackup.exe` 실행 → 서버 주소 `http://localhost:8000`, 사용자 이름·비밀번호 입력
@@ -83,8 +105,8 @@ master = PBKDF2-HMAC-SHA256(비밀번호, salt = "wow-backup/v1/" + 소문자 �
 | 2 | WoW 폴더 등록 (자동 찾기·직접 선택·바로잡기·상태 표시), 한/영 전환 | ✅ 완료 (2026-12-04) |
 | 3 | 백업 대상 보기 (AddOns 목록, WTF 계정·서버·캐릭터, 크기) | ✅ 완료 (2026-12-04) |
 | 4 | 저장소 연결 설정 (서버 주소·사용자·비밀번호, 연결 확인, 저장소 만들기, 서버 계정 줄, 비밀번호 저장 여부) | ✅ 완료 (2026-12-04) |
-| 5 | 백업 실행 (게임 실행 중 차단, 메모, 진행률, 취소) | **다음** |
-| 6 | 스냅샷 목록·삭제·보관 정책 (최근 30개 + 메모 붙은 것 유지) | |
+| 5 | 백업 실행 (게임 실행 중 차단, 메모, 진행률, 취소) | ✅ 완료 (2026-12-04) |
+| 6 | 스냅샷 목록·삭제·보관 정책 (최근 30개 + 메모 붙은 것 유지) | **다음** |
 | 7 | 복원 (전체/WTF만/애드온별/캐릭터별, 복원 전 자동 백업) | |
 | 8 | 다른 PC로 복원 (계정·캐릭터 이름 연결) | |
 | 9 | 서버 구성 (맥: Caddy + rest-server, launchd, 잠자기 방지) | |
@@ -113,6 +135,13 @@ UI는 UI Automation 스크립트로 버튼 누르기·값 넣기·문구 읽기,
 - 서버 비밀번호는 맞고 저장소 비밀번호만 틀림 → restic 종료 코드 12 확인 (앱은 "저장소 비밀번호가 맞지 않습니다")
 - 문서의 v1 계산식을 PowerShell로 따로 계산한 `.htpasswd` 줄이 앱이 만든 줄과 같음
 - 비밀번호 저장 켬 → 설정에 DPAPI 값 저장, 풀면 원래 비밀번호 / 다시 열면 자동 입력 / 끄면 즉시 삭제
+
+5단계 (개발 서버, 가짜 폴더)
+- 메모 붙여 첫 백업 → "새 파일 5 · 올린 양 8.1 KB", 태그 `wowbackup | manual | memo:첫 백업  "테스트"` (쉼표→공백, 따옴표 유지)
+- 바뀐 것 없이 다시 → "새 파일 0, 그대로 5 · 올린 양 0 B"
+- 600MB(무작위 4MB × 150개) 애드온 추가 → 진행 막대·"백업 중 26% · 파일 37/155 · 154.5 MB/600 MB" 표시 → [취소] → "취소했습니다", 스냅샷 안 생김
+- 다시 끝까지 → 새 파일 150, 600.1 MB 업로드, 66초 (localhost)
+- `_forever_` 안의 `Wow.exe` 실행 중 → "WoW가 실행 중입니다 (Wow)"로 막음
 
 ## 확인 못 한 것
 

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
 using System.Reflection;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
@@ -78,6 +79,7 @@ namespace WowBackup
             RefreshWow();
             RenderTargets();
             RenderRepoStatus();
+            RenderBackupStatus();
         }
 
         // ================= WoW 폴더 (2단계) =================
@@ -382,6 +384,126 @@ namespace WowBackup
             if (!_settings.SavePassword) _settings.PasswordProtected = null;   // 끄면 저장된 비밀번호를 바로 지운다
             else if (PasswordInput.Password.Length > 0) _settings.PasswordProtected = Credentials.Protect(PasswordInput.Password);
             SaveSettings();
+        }
+
+        // ================= 백업 (5단계) =================
+
+        private string _backupKey = "BackupIdle";
+        private object[] _backupArgs = new object[0];
+        private int _backupFileErrors;
+        private bool _backupBusy;
+        private CancellationTokenSource _backupCts;
+
+        private void SetBackupStatus(string key, params object[] args)
+        {
+            _backupKey = key;
+            _backupArgs = args ?? new object[0];
+            RenderBackupStatus();
+        }
+
+        private void RenderBackupStatus()
+        {
+            string text = Loc.Current.F(_backupKey, _backupArgs);
+            if (_backupFileErrors > 0 && _backupKey == "BackupDone") text += Loc.Current.F("BackupPartial", _backupFileErrors);
+            BackupStatusText.Text = text;
+        }
+
+        private void SetBackupBusy(bool busy)
+        {
+            _backupBusy = busy;
+            BackupButton.IsEnabled = !busy;
+            CancelButton.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
+            CancelButton.IsEnabled = busy;
+            BackupProgressBar.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
+            BackupProgressBar.IsIndeterminate = busy;
+            BackupProgressBar.Value = 0;
+            MemoBox.IsEnabled = !busy;
+            AutoFindButton.IsEnabled = PickButton.IsEnabled = !busy;
+            SetRepoBusy(busy);
+            if (!busy) RepoInitButton.IsEnabled = _repoKey == "RepoNotFound";
+        }
+
+        private async void OnBackup(object sender, RoutedEventArgs e)
+        {
+            if (_backupBusy || _repoBusy) return;
+            _backupFileErrors = 0;
+
+            string path = _settings.WowPath;
+            if (string.IsNullOrEmpty(path) || !WowLocator.Inspect(path).Exists) { SetBackupStatus("BackupNeedFolder"); return; }
+            if (ResticBundle.ExePath == null) { SetBackupStatus("ResticNotReady"); return; }
+            if (ServerUrlBox.Text.Trim().Length == 0 || UserBox.Text.Trim().Length == 0 || PasswordInput.Password.Length == 0)
+            {
+                SetBackupStatus("BackupNeedLogin");
+                return;
+            }
+            string game = GameGuard.FindRunningGame(path);
+            if (game != null) { SetBackupStatus("BackupGameRunning", game); return; }
+
+            Credentials creds = await ReadCredentialsAsync(needServer: true);
+            if (creds == null) { SetBackupStatus("BackupNeedLogin"); return; }
+
+            var tags = new List<string> { "wowbackup", "manual" };
+            string memo = MemoBox.Text.Trim();
+            if (memo.Length > 0) tags.Add("memo:" + memo);
+
+            _backupCts = new CancellationTokenSource();
+            SetBackupBusy(true);
+            SetBackupStatus("BackupChecking");
+            var progress = new Progress<BackupProgress>(p =>
+            {
+                if (!_backupBusy || _backupCts.IsCancellationRequested) return;
+                if (p.TotalFiles == 0 && p.Percent <= 0) { SetBackupStatus("BackupStarting"); return; }
+                BackupProgressBar.IsIndeterminate = false;
+                BackupProgressBar.Value = Math.Min(100, p.Percent * 100);
+                SetBackupStatus("BackupProgress", p.Percent * 100, p.FilesDone, p.TotalFiles,
+                    BackupTargets.FormatBytes(p.BytesDone), BackupTargets.FormatBytes(p.TotalBytes));
+            });
+
+            try
+            {
+                BackupResult r = await new ResticRepo(_settings.ServerUrl, creds).BackupAsync(path, tags, progress, _backupCts.Token);
+                if (r.Cancelled)
+                {
+                    SetBackupStatus("BackupCancelled");
+                }
+                else if (r.Check.State == RepoState.Ok)
+                {
+                    _backupFileErrors = r.FileErrors;
+                    SetBackupStatus("BackupDone", r.SnapshotId.Substring(0, 8), r.FilesNew, r.FilesChanged, r.FilesUnmodified,
+                        BackupTargets.FormatBytes(r.BytesUploaded), BackupTargets.FormatBytes(r.BytesTotal), r.Seconds);
+                    SetRepoStatus(DotOk, "RepoOk");
+                    MemoBox.Text = "";
+                }
+                else
+                {
+                    ShowRepoResult(r.Check, created: false);   // 연결 카드에도 원인을 표시
+                    SetBackupStatus("BackupFailed", RepoStatusText.Text);
+                }
+            }
+            catch (Exception ex)
+            {
+                SetBackupStatus("BackupFailed", ex.Message);
+            }
+            finally
+            {
+                _backupCts.Dispose();
+                _backupCts = null;
+                SetBackupBusy(false);
+            }
+        }
+
+        private void OnCancel(object sender, RoutedEventArgs e)
+        {
+            if (_backupCts == null) return;
+            CancelButton.IsEnabled = false;
+            SetBackupStatus("BackupCancelling");
+            _backupCts.Cancel();
+        }
+
+        protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
+        {
+            _backupCts?.Cancel();   // 창을 닫으면 진행 중인 restic도 끝낸다
+            base.OnClosing(e);
         }
 
         // ================= 이벤트 =================
