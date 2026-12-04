@@ -1,0 +1,97 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  .NET Framework 4.8 WPF (윈도우 10/11 기본 탑재) → 실행 환경을 넣지 않아 exe가 작다.
+  .NET SDK 없이 Visual Studio Build Tools의 MSBuild로 빌드한다 (tools\build.ps1).
+  4.8 타기팅 팩이 없어도 되도록 참조 어셈블리는 NuGet 패키지로 받는다.
+-->
+<Project ToolsVersion="Current" DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <Import Project="$(MSBuildExtensionsPath)\$(MSBuildToolsVersion)\Microsoft.Common.props" Condition="Exists('$(MSBuildExtensionsPath)\$(MSBuildToolsVersion)\Microsoft.Common.props')" />
+  <PropertyGroup>
+    <Configuration Condition="'$(Configuration)' == ''">Release</Configuration>
+    <Platform Condition="'$(Platform)' == ''">AnyCPU</Platform>
+    <OutputType>WinExe</OutputType>
+    <RootNamespace>WowBackup</RootNamespace>
+    <AssemblyName>WowBackup</AssemblyName>
+    <TargetFrameworkVersion>v4.8</TargetFrameworkVersion>
+    <LangVersion>latest</LangVersion>
+    <ProjectTypeGuids>{60dc8134-eba5-43b8-bcc9-bb4bc16c2548};{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}</ProjectTypeGuids>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <OutputPath>bin\$(Configuration)\</OutputPath>
+    <Prefer32Bit>false</Prefer32Bit>
+    <Deterministic>true</Deterministic>
+    <AutoGenerateBindingRedirects>false</AutoGenerateBindingRedirects>
+    <GenerateResourceUsePreserializedResources>false</GenerateResourceUsePreserializedResources>
+    <WarningLevel>4</WarningLevel>
+    <!-- XAML 2차 컴파일용 임시 프로젝트(_wpftmp)에도 NuGet 참조 어셈블리가 보이도록 -->
+    <IncludePackageReferencesDuringMarkupCompilation>true</IncludePackageReferencesDuringMarkupCompilation>
+    <RefAsmPackageDir>$(UserProfile)\.nuget\packages\microsoft.netframework.referenceassemblies.net48\1.0.3\build\</RefAsmPackageDir>
+    <TargetFrameworkRootPath Condition="Exists('$(RefAsmPackageDir).NETFramework\v4.8')">$(RefAsmPackageDir)</TargetFrameworkRootPath>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)' == 'Debug'">
+    <DebugSymbols>true</DebugSymbols>
+    <DebugType>full</DebugType>
+    <Optimize>false</Optimize>
+    <DefineConstants>DEBUG;TRACE</DefineConstants>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)' == 'Release'">
+    <DebugType>none</DebugType>
+    <Optimize>true</Optimize>
+    <DefineConstants>TRACE</DefineConstants>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Reference Include="System" />
+    <Reference Include="System.Core" />
+    <Reference Include="System.Runtime.Serialization" />
+    <Reference Include="System.Security" />
+    <Reference Include="System.Windows.Forms" />
+    <Reference Include="System.Xml" />
+    <Reference Include="System.Xaml" />
+    <Reference Include="WindowsBase" />
+    <Reference Include="PresentationCore" />
+    <Reference Include="PresentationFramework" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies.net48" Version="1.0.3" PrivateAssets="all" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ApplicationDefinition Include="App.xaml" />
+    <Compile Include="App.xaml.cs">
+      <DependentUpon>App.xaml</DependentUpon>
+    </Compile>
+    <Page Include="MainWindow.xaml" />
+    <Compile Include="MainWindow.xaml.cs">
+      <DependentUpon>MainWindow.xaml</DependentUpon>
+    </Compile>
+    <Compile Include="Core\AppSettings.cs" />
+    <Compile Include="Core\BackupTargets.cs" />
+    <Compile Include="Core\Credentials.cs" />
+    <Compile Include="Core\ResticRepo.cs" />
+    <Compile Include="Core\FolderPicker.cs" />
+    <Compile Include="Core\Loc.cs" />
+    <Compile Include="Core\ResticBundle.cs" />
+    <Compile Include="Core\WowLocator.cs" />
+    <Compile Include="Properties\AssemblyInfo.cs" />
+    <None Include="app.manifest" />
+  </ItemGroup>
+
+  <!-- tools\fetch-restic.ps1이 만든 restic (gzip) 과 검증용 해시 -->
+  <ItemGroup>
+    <EmbeddedResource Include="Resources\restic.exe.gz">
+      <LogicalName>restic.exe.gz</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="Resources\restic.sha256">
+      <LogicalName>restic.sha256</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="Resources\restic.version">
+      <LogicalName>restic.version</LogicalName>
+    </EmbeddedResource>
+  </ItemGroup>
+
+  <Target Name="CheckResticResource" BeforeTargets="BeforeBuild">
+    <Error Condition="!Exists('Resources\restic.exe.gz')" Text="Resources\restic.exe.gz가 없습니다. 먼저 tools\fetch-restic.ps1을 실행하거나 tools\build.ps1로 빌드하세요." />
+  </Target>
+
+  <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />
+</Project>

@@ -1,0 +1,16 @@
+bin/
+obj/
+dist/
+*.user
+.vs/
+
+# fetch-restic.ps1이 만드는 파일 (restic 바이너리는 저장소에 올리지 않음)
+client/Resources/restic.exe.gz
+client/Resources/restic.sha256
+client/Resources/restic.version
+
+# 개발용 rest-server 바이너리와 백업 데이터 (tools\dev-server.ps1)
+tools/.dev/
+
+# 실행하면 exe 옆에 생기는 설정 파일
+WowBackup.settings.json

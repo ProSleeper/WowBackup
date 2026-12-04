@@ -1,0 +1,121 @@
+# 개발 문서
+
+## 폴더 구조
+
+```
+wow-backup/
+  client/                 C# .NET Framework 4.8 WPF 클라이언트
+    WowBackup.csproj      레거시 형식 csproj (MSBuild로 빌드, .NET SDK 불필요)
+    App.xaml(.cs)         시작점, 처리 안 된 오류 메시지
+    MainWindow.xaml(.cs)  메인 화면 (카드: WoW 폴더 / 백업 대상 / 저장소 연결 / 백업·복원)
+    Core/
+      AppSettings.cs      설정 (exe 옆 WowBackup.settings.json, 못 쓰면 %APPDATA%\WowBackup)
+      Loc.cs              한글/영어 문구 사전. XAML은 {Binding [키], Source={x:Static c:Loc.Current}}
+      WowLocator.cs       _forever_ 폴더 찾기(레지스트리·흔한 위치)·바로잡기·상태 확인
+      FolderPicker.cs     탐색기 스타일 폴더 선택 창 (IFileOpenDialog), 실패 시 옛 FolderBrowserDialog
+      BackupTargets.cs    백업 대상 훑기: AddOns(.toc 제목·버전·크기), WTF 계정→서버→캐릭터, 크기 합계
+      Credentials.cs      비밀번호 하나 → 서버 비밀번호 + 저장소 비밀번호 (v1), .htpasswd 줄, DPAPI 저장
+      ResticRepo.cs       저장소 연결 확인(HTTP 확인 → restic), 저장소 만들기, restic 실행(환경 변수로 비밀번호 전달)
+      ResticBundle.cs     내장 restic 풀기·해시 확인
+    Resources/            fetch-restic.ps1이 만드는 restic.exe.gz / .sha256 / .version (git 제외)
+  server/                 맥 서버 설정 (9단계에서 작성)
+  tools/
+    fetch-restic.ps1      restic 공식 릴리스 받기 → SHA256SUMS로 확인 → gzip
+    build.ps1             빌드 → dist\WowBackup.exe
+    dev-server.ps1        개발용 rest-server (윈도우판 받기·확인 → tools\.dev, --private-repos)
+  docs/
+```
+
+## 빌드 환경
+
+- Visual Studio Build Tools 2019 이상 (MSBuild). `vswhere`로 자동으로 찾음.
+- .NET Framework 4.8 타기팅 팩이 없어도 됨: NuGet `Microsoft.NETFramework.ReferenceAssemblies.net48`을 씀.
+  - XAML이 같은 프로젝트의 타입(`c:Loc`)을 참조하면 MSBuild가 임시 프로젝트 `*_wpftmp.csproj`를 만드는데,
+    여기엔 NuGet 참조가 안 붙어서 "v4.8 참조 어셈블리를 찾을 수 없음"(MSB3644)이 난다.
+    그래서 csproj에서 `TargetFrameworkRootPath`를 `%USERPROFILE%\.nuget\packages\...\build\`로 직접 지정해 둠.
+  - 같은 이유로 `System.Xml`처럼 간접 참조되는 어셈블리도 csproj에 명시해야 함 (CS0012).
+- restic 버전은 `tools\fetch-restic.ps1`의 `$Version` (현재 0.20.0). 바꾸면 `client\Resources\restic.*` 지우고 다시 빌드.
+- tools의 .ps1은 **UTF-8 BOM**으로 저장 (Windows PowerShell 5.1이 한글을 깨뜨리지 않게).
+
+## 결과물
+
+- `dist\WowBackup.exe` 약 13.3MB (앱 + gzip restic). 그 외 파일 없음.
+- 실행 시 restic이 `%TEMP%\WowBackup\restic-2683eb2b061f.exe`(38.1MB)로 풀림. 해시가 맞으면 다음 실행 때 재사용.
+
+## 비밀번호 계산 방식 (v1, 바꾸면 기존 저장소를 못 엶)
+
+```
+master = PBKDF2-HMAC-SHA256(비밀번호, salt = "wow-backup/v1/" + 소문자 사용자 이름, 200000회, 32바이트)
+서버 비밀번호   = base64url(HMAC-SHA256(master, "server"))   → rest-server 로그인(HTTP Basic)
+저장소 비밀번호 = base64url(HMAC-SHA256(master, "repo"))     → restic 암호화, 서버로 보내지 않음
+.htpasswd 줄    = 사용자:{SHA}base64(SHA1(서버 비밀번호))     → rest-server가 읽는 형식
+```
+
+- 서버 비밀번호가 새어도 저장소 비밀번호는 알 수 없다. 서버 비밀번호는 무작위 256비트라 `{SHA}`(솔트 없음)로도 충분.
+- 앱의 [서버 계정 줄 복사]가 위 줄을 클립보드에 넣는다. 맥의 `.htpasswd`에 붙여 넣으면 됨.
+- "이 PC에 비밀번호 저장": DPAPI(CurrentUser, entropy `wow-backup/dpapi/v1`). 끄면 즉시 지움.
+
+## 저장소 연결 확인 흐름
+
+1. 입력 확인: 서버 주소(http/https, 주소에 계정 넣지 않음), 사용자 이름 `^[A-Za-z0-9._-]{1,32}$`, 비밀번호.
+2. **HTTP로 먼저 확인**: `HEAD {서버}/{사용자}/config` (10초 제한) → 200 있음 / 404 없음 / 401·403 로그인 실패 / 연결 안 됨.
+   - 이유: **restic은 서버에 닿지 않으면 수 분 동안 재시도**한다 (실측: 3분 넘게 안 끝남). 그래서 restic 실행 전에 항상 HTTP로 먼저 확인.
+   - 5단계 이후 백업·복원도 같은 원칙으로 시작 전에 확인하고, 실행 중에는 취소 버튼을 둘 것.
+3. 저장소가 있으면 `restic cat config`로 저장소 비밀번호 확인. 종료 코드 12 = 비밀번호 틀림, 10 = 저장소 없음 (restic 0.17+).
+4. 404면 [저장소 만들기] 활성화 → `restic init`.
+- restic 환경 변수: `RESTIC_REPOSITORY=rest:{서버}/{사용자}/`, `RESTIC_PASSWORD`, `RESTIC_REST_USERNAME`, `RESTIC_REST_PASSWORD`.
+  비밀번호를 명령줄에 넣지 않는다. 사용자 PC의 `RESTIC_PASSWORD_FILE` 등은 지우고 실행.
+- 지금은 모든 restic 명령에 `--no-cache` (PC방에 캐시를 남기지 않으려고). 5단계에서 큰 저장소 속도가 문제면
+  `%TEMP%\WowBackup\cache`를 쓰고 종료 시 지우는 방식으로 바꿀 것.
+
+## 개발용 서버 쓰는 법
+
+1. `.\tools\build.ps1` 후 `dist\WowBackup.exe` 실행 → 서버 주소 `http://localhost:8000`, 사용자 이름·비밀번호 입력
+2. [서버 계정 줄 복사] → `.\tools\dev-server.ps1 -HtpasswdLine '<복사한 줄>'` (다음부터는 인수 없이)
+3. 앱에서 [연결 확인] → "저장소가 아직 없습니다" → [저장소 만들기] → [연결 확인] "연결됨"
+- 데이터는 `tools\.dev\data\<사용자>\` (git 제외). 처음부터 다시 하려면 이 폴더를 지운다.
+
+## 작업 순서와 진행 상황
+
+| 단계 | 내용 | 상태 |
+|---|---|---|
+| 1 | 프로젝트 뼈대, restic 내장 | ✅ 완료 (2026-12-04) |
+| 2 | WoW 폴더 등록 (자동 찾기·직접 선택·바로잡기·상태 표시), 한/영 전환 | ✅ 완료 (2026-12-04) |
+| 3 | 백업 대상 보기 (AddOns 목록, WTF 계정·서버·캐릭터, 크기) | ✅ 완료 (2026-12-04) |
+| 4 | 저장소 연결 설정 (서버 주소·사용자·비밀번호, 연결 확인, 저장소 만들기, 서버 계정 줄, 비밀번호 저장 여부) | ✅ 완료 (2026-12-04) |
+| 5 | 백업 실행 (게임 실행 중 차단, 메모, 진행률, 취소) | **다음** |
+| 6 | 스냅샷 목록·삭제·보관 정책 (최근 30개 + 메모 붙은 것 유지) | |
+| 7 | 복원 (전체/WTF만/애드온별/캐릭터별, 복원 전 자동 백업) | |
+| 8 | 다른 PC로 복원 (계정·캐릭터 이름 연결) | |
+| 9 | 서버 구성 (맥: Caddy + rest-server, launchd, 잠자기 방지) | |
+| 10 | 배포 정리 | |
+| 차후 | 애드온 업데이트 알림, 종료 시 자동 백업 | |
+
+## 확인한 것
+
+이 PC에는 WoW가 없어서 가짜 폴더(`World of Warcraft\_forever_\{Interface\AddOns\3개, WTF\Account\TESTACC\RealmA·RealmB\캐릭터 3개}`)로 확인.
+UI는 UI Automation 스크립트로 버튼 누르기·값 넣기·문구 읽기, 화면은 PrintWindow로 캡처.
+
+1~2단계
+- 설정에 설치 폴더(`World of Warcraft`)를 넣어 두면 `_forever_`로 바로잡혀 저장됨
+- 상태 표시 "확인됨 · 애드온 3개 · 계정 1개 · 캐릭터 3개", 한국어 ↔ English 즉시 전환·저장
+- restic 풀기·해시 확인 후 "restic 0.20.0 준비됨", WoW 없는 PC 첫 실행 시 "아직 등록된 폴더가 없습니다"
+- [폴더 선택] 누르면 탐색기 스타일 선택 창이 열림
+
+3단계
+- `.toc` 읽기: `Title-koKR` 우선(한국어일 때), 색 코드(`|cff..|r`)·아이콘(`|T..|t`) 제거, 폴더 이름과 다른 `.toc`(예: `_Forever.toc`)도 읽음
+- 요약 "AddOns 49.1 KB (파일 4개) · WTF 18 B (파일 1개)", WTF 트리 계정 → 서버 → 캐릭터
+
+4단계 (tools\dev-server.ps1로 띄운 rest-server 0.15.0 + restic 0.20.0)
+- 빈 입력 → 안내 문구 / 서버 꺼짐 → 몇 초 안에 "서버에 연결할 수 없습니다"
+- 서버 켬 → "저장소가 아직 없습니다" → [저장소 만들기] 활성화 → 만들기 → "연결됨 · 저장소 확인 완료"
+- 다른 비밀번호 → "서버 로그인에 실패했습니다" (계산된 서버 비밀번호가 달라 401)
+- 서버 비밀번호는 맞고 저장소 비밀번호만 틀림 → restic 종료 코드 12 확인 (앱은 "저장소 비밀번호가 맞지 않습니다")
+- 문서의 v1 계산식을 PowerShell로 따로 계산한 `.htpasswd` 줄이 앱이 만든 줄과 같음
+- 비밀번호 저장 켬 → 설정에 DPAPI 값 저장, 풀면 원래 비밀번호 / 다시 열면 자동 입력 / 끄면 즉시 삭제
+
+## 확인 못 한 것
+
+- 실제 WoW 설치 PC에서 자동 찾기(레지스트리·흔한 위치), PC방 PC 실행
+- 실제 맥 서버·HTTPS(Caddy) 연결 (9단계)
+- 폴더 선택 창에서 실제로 폴더를 고르는 흐름 (창이 열리는 것과 경로 바로잡기 로직은 따로 확인)
