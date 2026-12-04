@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Linq;
 using System.Net;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -24,6 +25,7 @@ namespace WowBackup.Core
         WrongPassword, // 저장소 비밀번호 틀림
         Unauthorized,  // 서버 로그인 실패 (401)
         Unreachable,   // 서버에 닿지 않음
+        Locked,        // 다른 작업이 저장소를 잠그고 있음 (restic 종료 코드 11)
         Error,         // 그 밖의 오류
     }
 
@@ -184,7 +186,9 @@ namespace WowBackup.Core
             if (r.ExitCode == ExitCancelled)
             {
                 result.Cancelled = true;
-                await RunAsync("unlock", 60000);   // 강제로 끝낸 restic이 남긴 잠금 정리 (죽은 프로세스의 잠금만 지움)
+                // 강제로 끝낸 restic이 남긴 잠금 정리 (죽은 프로세스의 잠금만 지움). 바로 하면 안 지워지는 경우가 있어 잠깐 기다린다.
+                await Task.Delay(1500);
+                await RunAsync("unlock", 60000);
                 return result;
             }
             // 0 = 완료, 3 = 스냅샷은 만들었지만 일부 파일을 읽지 못함
@@ -196,6 +200,74 @@ namespace WowBackup.Core
             result.Check = Classify(r);
             if (result.Check.State == RepoState.Ok) result.Check = new RepoCheck { State = RepoState.Error, Detail = LastLine(r.StdErr) };
             return result;
+        }
+
+        // ================= 백업 목록·삭제·자동 정리 (6단계) =================
+
+        public const int KeepLast = 30;
+        public const string AppTag = "wowbackup";
+        public const string MemoTagPrefix = "memo:";
+        private const int ExitLocked = 11;
+
+        /// <summary>이 앱이 만든 스냅샷(태그 wowbackup)을 최신순으로 가져온다.</summary>
+        public async Task<SnapshotListResult> ListSnapshotsAsync()
+        {
+            RepoCheck probe = await ProbeAsync();
+            if (probe.State != RepoState.Ok) return new SnapshotListResult { Check = probe };
+
+            ResticResult r = await RunAsync("snapshots --json --no-lock --tag " + AppTag, 120000);
+            if (r.ExitCode != 0) return new SnapshotListResult { Check = ErrorOf(r) };
+
+            var list = new List<SnapshotInfo>();
+            try
+            {
+                if (Json.DeserializeObject(r.StdOut.Trim()) is object[] items)
+                    foreach (object item in items)
+                        if (item is Dictionary<string, object> d) list.Add(SnapshotInfo.From(d));
+            }
+            catch (Exception ex)
+            {
+                return new SnapshotListResult { Check = new RepoCheck { State = RepoState.Error, Detail = ex.Message } };
+            }
+            list.Sort((a, b) => b.Time.CompareTo(a.Time));
+            return new SnapshotListResult { Check = new RepoCheck { State = RepoState.Ok }, Snapshots = list };
+        }
+
+        /// <summary>자동 정리 대상: 최신 30개 밖이면서 메모가 없는 스냅샷.</summary>
+        public static List<SnapshotInfo> RetentionCandidates(List<SnapshotInfo> newestFirst) =>
+            newestFirst.Skip(KeepLast).Where(s => string.IsNullOrEmpty(s.Memo)).ToList();
+
+        /// <summary>
+        /// 스냅샷을 지우고 서버 공간도 정리한다(forget --prune). forget은 배타 잠금이 필요하므로
+        /// 먼저 restic unlock으로 끝난 작업의 잠금을 지운다. 그래도 잠겨 있으면 Locked.
+        /// </summary>
+        public async Task<RepoCheck> ForgetAsync(IEnumerable<string> snapshotIds)
+        {
+            var ids = snapshotIds.ToList();
+            if (ids.Count == 0) return new RepoCheck { State = RepoState.Ok };
+            RepoCheck probe = await ProbeAsync();
+            if (probe.State != RepoState.Ok) return probe;
+
+            await RunAsync("unlock", 60000);
+            var args = new StringBuilder("forget --prune");
+            foreach (string id in ids) args.Append(' ').Append(QuoteArg(id));
+            ResticResult r = await RunAsync(args.ToString(), 30 * 60 * 1000);
+            if (r.ExitCode == 0) return new RepoCheck { State = RepoState.Ok };
+            if (r.ExitCode == ExitLocked) return new RepoCheck { State = RepoState.Locked, Detail = LockOwner(r.StdErr) };
+            return ErrorOf(r);
+        }
+
+        private static RepoCheck ErrorOf(ResticResult r)
+        {
+            RepoCheck c = Classify(r);
+            return c.State == RepoState.Ok ? new RepoCheck { State = RepoState.Error, Detail = LastLine(r.StdErr) } : c;
+        }
+
+        /// <summary>"repository is already locked ... by PID 123 on HOST by USER" 에서 "HOST, PID 123" 정도만 뽑는다.</summary>
+        private static string LockOwner(string stderr)
+        {
+            Match m = Regex.Match(stderr ?? "", @"PID (\d+) on (\S+)");
+            return m.Success ? m.Groups[2].Value + ", PID " + m.Groups[1].Value : LastLine(stderr ?? "");
         }
 
         // ================= restic 실행 =================
@@ -258,7 +330,7 @@ namespace WowBackup.Core
             }
         }
 
-        private static readonly JavaScriptSerializer Json = new JavaScriptSerializer();
+        private static readonly JavaScriptSerializer Json = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
 
         private static Dictionary<string, object> ParseJson(string line)
         {
@@ -285,6 +357,51 @@ namespace WowBackup.Core
             }
             sb.Append('\\', backslashes * 2).Append('"');
             return sb.ToString();
+        }
+    }
+
+    public sealed class SnapshotListResult
+    {
+        public RepoCheck Check;
+        public List<SnapshotInfo> Snapshots = new List<SnapshotInfo>();
+    }
+
+    public sealed class SnapshotInfo
+    {
+        public string Id { get; set; }
+        public string ShortId { get; set; }
+        public DateTimeOffset Time { get; set; }
+        public string Host { get; set; }
+        public List<string> Tags { get; set; } = new List<string>();
+        public List<string> Paths { get; set; } = new List<string>();
+        public string Memo { get; set; }          // memo: 태그의 내용
+        public bool IsPreRestore { get; set; }    // 복원 직전 자동 백업 (7단계, 태그 pre-restore)
+        public long Files { get; set; }
+        public long Bytes { get; set; }
+
+        public static SnapshotInfo From(Dictionary<string, object> d)
+        {
+            var s = new SnapshotInfo
+            {
+                Id = d.TryGetValue("id", out object id) ? id as string : "",
+                ShortId = d.TryGetValue("short_id", out object sid) ? sid as string : "",
+                Host = d.TryGetValue("hostname", out object h) ? h as string : "",
+            };
+            if (d.TryGetValue("time", out object t) && t is string ts &&
+                DateTimeOffset.TryParse(ts, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out DateTimeOffset time))
+                s.Time = time;
+            if (d.TryGetValue("tags", out object tags) && tags is object[] ta) s.Tags = ta.OfType<string>().ToList();
+            if (d.TryGetValue("paths", out object paths) && paths is object[] pa) s.Paths = pa.OfType<string>().ToList();
+            string memo = s.Tags.FirstOrDefault(x => x.StartsWith(ResticRepo.MemoTagPrefix, StringComparison.Ordinal));
+            s.Memo = memo?.Substring(ResticRepo.MemoTagPrefix.Length);
+            s.IsPreRestore = s.Tags.Contains("pre-restore");
+            if (d.TryGetValue("summary", out object sum) && sum is Dictionary<string, object> sd)
+            {
+                s.Files = sd.TryGetValue("total_files_processed", out object f) ? Convert.ToInt64(f) : 0;
+                s.Bytes = sd.TryGetValue("total_bytes_processed", out object b) ? Convert.ToInt64(b) : 0;
+            }
+            if (string.IsNullOrEmpty(s.ShortId) && s.Id?.Length >= 8) s.ShortId = s.Id.Substring(0, 8);
+            return s;
         }
     }
 

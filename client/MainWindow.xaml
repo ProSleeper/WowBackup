@@ -240,6 +240,39 @@
                         <TextBlock x:Name="BackupStatusText" Margin="0,8,0,0" TextWrapping="Wrap" />
                     </StackPanel>
                 </Border>
+
+                <!-- 6단계: 백업 목록 -->
+                <Border Style="{StaticResource Card}">
+                    <StackPanel>
+                        <TextBlock Style="{StaticResource CardTitle}" Text="{Binding [SnapHeader], Source={x:Static c:Loc.Current}}" />
+                        <TextBlock Text="{Binding [SnapHelp], Source={x:Static c:Loc.Current}}" Foreground="{StaticResource Muted}"
+                                   TextWrapping="Wrap" Margin="0,4,0,10" />
+                        <ListView x:Name="SnapshotList" Height="220" BorderBrush="#D0D5DC" SelectionMode="Extended">
+                            <ListView.View>
+                                <GridView>
+                                    <GridViewColumn Width="150" DisplayMemberBinding="{Binding TimeText}"
+                                                    Header="{Binding [ColTime], Source={x:Static c:Loc.Current}}" />
+                                    <GridViewColumn Width="230" DisplayMemberBinding="{Binding MemoText}"
+                                                    Header="{Binding [ColMemo], Source={x:Static c:Loc.Current}}" />
+                                    <GridViewColumn Width="130" DisplayMemberBinding="{Binding Host}"
+                                                    Header="{Binding [ColHost], Source={x:Static c:Loc.Current}}" />
+                                    <GridViewColumn Width="60" DisplayMemberBinding="{Binding FilesText}"
+                                                    Header="{Binding [ColFiles], Source={x:Static c:Loc.Current}}" />
+                                    <GridViewColumn Width="80" DisplayMemberBinding="{Binding SizeText}"
+                                                    Header="{Binding [ColSize], Source={x:Static c:Loc.Current}}" />
+                                    <GridViewColumn Width="80" DisplayMemberBinding="{Binding ShortId}" Header="ID" />
+                                </GridView>
+                            </ListView.View>
+                        </ListView>
+                        <WrapPanel Margin="0,10,0,0">
+                            <Button x:Name="SnapRefreshButton" Click="OnSnapRefresh"
+                                    Content="{Binding [SnapRefresh], Source={x:Static c:Loc.Current}}" />
+                            <Button x:Name="SnapDeleteButton" Click="OnSnapDelete"
+                                    Content="{Binding [SnapDelete], Source={x:Static c:Loc.Current}}" />
+                        </WrapPanel>
+                        <TextBlock x:Name="SnapStatusText" Margin="0,8,0,0" TextWrapping="Wrap" />
+                    </StackPanel>
+                </Border>
             </StackPanel>
         </ScrollViewer>
     </DockPanel>

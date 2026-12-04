@@ -7,7 +7,7 @@ wow-backup/
   client/                 C# .NET Framework 4.8 WPF 클라이언트
     WowBackup.csproj      레거시 형식 csproj (MSBuild로 빌드, .NET SDK 불필요)
     App.xaml(.cs)         시작점, 처리 안 된 오류 메시지
-    MainWindow.xaml(.cs)  메인 화면 (카드: WoW 폴더 / 백업 대상 / 저장소 연결 / 백업·복원)
+    MainWindow.xaml(.cs)  메인 화면 (카드: WoW 폴더 / 백업 대상 / 저장소 연결 / 백업·복원 / 백업 목록)
     Core/
       AppSettings.cs      설정 (exe 옆 WowBackup.settings.json, 못 쓰면 %APPDATA%\WowBackup)
       Loc.cs              한글/영어 문구 사전. XAML은 {Binding [키], Source={x:Static c:Loc.Current}}
@@ -15,7 +15,8 @@ wow-backup/
       FolderPicker.cs     탐색기 스타일 폴더 선택 창 (IFileOpenDialog), 실패 시 옛 FolderBrowserDialog
       BackupTargets.cs    백업 대상 훑기: AddOns(.toc 제목·버전·크기), WTF 계정→서버→캐릭터, 크기 합계
       Credentials.cs      비밀번호 하나 → 서버 비밀번호 + 저장소 비밀번호 (v1), .htpasswd 줄, DPAPI 저장
-      ResticRepo.cs       저장소 연결 확인(HTTP 확인 → restic), 저장소 만들기, 백업(--json 진행률·취소), restic 실행
+      ResticRepo.cs       저장소 연결 확인(HTTP 확인 → restic), 저장소 만들기, 백업(--json 진행률·취소),
+                          스냅샷 목록·보관 정책 후보·삭제(forget --prune), restic 실행
       GameGuard.cs        WoW 실행 중인지 확인 (이름이 Wow로 시작, 실행 파일이 _forever_ 안)
       ResticBundle.cs     내장 restic 풀기·해시 확인
     Resources/            fetch-restic.ps1이 만드는 restic.exe.gz / .sha256 / .version (git 제외)
@@ -77,18 +78,33 @@ master = PBKDF2-HMAC-SHA256(비밀번호, salt = "wow-backup/v1/" + 소문자 �
   스냅샷의 `paths`에서 `_forever_` 위치를 알아내 `restic restore <id>:<그 경로> --target ...` 식으로 하위 트리를 풀 것.
 - 태그: `wowbackup`, `manual`, 메모가 있으면 `memo:<메모>` (쉼표는 restic 태그 구분자라 공백으로 바꿈, 최대 100자).
   6단계 보관 정책은 `memo:` 태그가 있는 스냅샷을 지우지 않는다.
-- 호스트 이름은 PC 이름 그대로(어느 PC에서 백업했는지 보이게). 그래서 6단계 `forget`은 PC별로 묶이지 않게
-  `--group-by ''`(또는 태그 기준)로 실행해야 한다.
+- 호스트 이름은 PC 이름 그대로(어느 PC에서 백업했는지 보이게). 보관 정책은 PC 구분 없이 저장소 전체 기준(6단계 참고).
 - 진행률: `RESTIC_PROGRESS_FPS=4`, `status` 메시지의 `percent_done`·`files_done/total_files`·`bytes_done/total_bytes`.
   결과는 `summary`의 `snapshot_id`, `files_new/changed/unmodified`, `data_added_packed`(실제로 올린 양), `total_duration`.
 - 종료 코드 3 = 스냅샷은 만들었지만 일부 파일을 못 읽음 → "읽지 못한 파일이 n개" 경고와 함께 완료로 표시.
 - **취소**: restic 프로세스를 강제로 끝내고 `restic unlock`을 실행한다. 그런데 윈도우에서는 **잠금이 남는다**
   (unlock이 죽은 프로세스의 잠금으로 판단하지 못함, restic은 30분 지나야 오래된 잠금으로 봄).
-  백업끼리는 서로 막지 않아서(공유 잠금) 바로 다시 백업할 수 있음을 확인했다. 하지만 **6단계 forget/prune은 배타 잠금이라 막힌다**
-  → 잠금 내용(`restic list locks`, `restic cat lock <id>`의 hostname·pid)을 보고 이 PC의 끝난 프로세스 잠금만 있으면
-  `unlock --remove-all`로 지우는 처리가 필요.
+  백업끼리는 서로 막지 않아서(공유 잠금) 바로 다시 백업할 수 있음을 확인했다. forget/prune은 배타 잠금이라 막히는데,
+  **강제 종료 후 1.5초 기다렸다가 `unlock`** 하면 지워지는 것을 확인 → 취소 처리에 넣었고, 삭제 전에도 `unlock`을 한 번 더 한다(6단계).
 - 취소한 백업이 올린 데이터는 인덱스가 저장되지 않아 다음 백업 때 다시 올라간다(600MB 재업로드 확인). 남은 조각은 6단계 prune이 정리.
 - 창을 닫으면 진행 중인 restic도 끝낸다.
+
+## 백업 목록·삭제·보관 정책 (6단계)
+
+- 목록: `restic snapshots --json --no-lock --tag wowbackup` → 최신순. [연결 확인]이 "연결됨"이면 자동으로 불러오고,
+  [목록 새로고침]으로 다시 읽는다. 열: 시간 / 메모 / PC / 파일 수 / 크기(`summary`) / 짧은 ID.
+  `pre-restore` 태그(7단계 복원 전 자동 백업)는 메모 칸에 "복원 전 자동 백업"으로 표시할 준비만 해 둠.
+- 보관 정책(`ResticRepo.RetentionCandidates`): 최신순으로 **31번째부터, 메모 없는 것**만 지울 후보.
+  restic의 `forget --keep-last 30 --keep-tag ...`를 쓰지 않고 앱이 직접 고른다
+  - `--keep-tag`는 태그 값이 정확히 같아야 해서 `memo:*` 같은 접두어 지정이 안 됨
+  - `--group-by` 기본값(host,paths)이면 PC마다 30개씩 남게 됨
+- 자동 정리: 앱에서 백업이 성공하면 바로 목록을 다시 읽고 후보가 있으면 `forget --prune <id...>` →
+  백업 결과에 "오래된 백업 n개를 정리했습니다" 덧붙임. 정리가 실패해도 백업 자체는 성공으로 두고 "정리 실패" 안내만.
+- 선택 삭제: 목록에서 여러 개 고르기(Ctrl/Shift) → [선택 삭제] → 예/아니오 확인 창(최대 10개 나열, 되돌릴 수 없다는 경고).
+  메모 붙은 백업도 직접 고르면 지울 수 있음.
+- 삭제 순서: HTTP 확인 → `unlock`(끝난 작업 잠금 정리) → `forget --prune id...` (제한 30분).
+  종료 코드 11(잠김) → "다른 작업이 저장소를 사용 중입니다 (PC, PID n)" — 다른 PC가 실제로 백업 중인 경우.
+- `--prune`이라 지운 백업만 쓰던 데이터, 취소한 백업이 남긴 조각도 이때 서버에서 정리된다.
 
 ## 개발용 서버 쓰는 법
 
@@ -106,8 +122,8 @@ master = PBKDF2-HMAC-SHA256(비밀번호, salt = "wow-backup/v1/" + 소문자 �
 | 3 | 백업 대상 보기 (AddOns 목록, WTF 계정·서버·캐릭터, 크기) | ✅ 완료 (2026-12-04) |
 | 4 | 저장소 연결 설정 (서버 주소·사용자·비밀번호, 연결 확인, 저장소 만들기, 서버 계정 줄, 비밀번호 저장 여부) | ✅ 완료 (2026-12-04) |
 | 5 | 백업 실행 (게임 실행 중 차단, 메모, 진행률, 취소) | ✅ 완료 (2026-12-04) |
-| 6 | 스냅샷 목록·삭제·보관 정책 (최근 30개 + 메모 붙은 것 유지) | **다음** |
-| 7 | 복원 (전체/WTF만/애드온별/캐릭터별, 복원 전 자동 백업) | |
+| 6 | 스냅샷 목록·삭제·보관 정책 (최근 30개 + 메모 붙은 것 유지) | ✅ 완료 (2026-12-04) |
+| 7 | 복원 (전체/WTF만/애드온별/캐릭터별, 복원 전 자동 백업) | **다음** |
 | 8 | 다른 PC로 복원 (계정·캐릭터 이름 연결) | |
 | 9 | 서버 구성 (맥: Caddy + rest-server, launchd, 잠자기 방지) | |
 | 10 | 배포 정리 | |
@@ -143,8 +159,16 @@ UI는 UI Automation 스크립트로 버튼 누르기·값 넣기·문구 읽기,
 - 다시 끝까지 → 새 파일 150, 600.1 MB 업로드, 66초 (localhost)
 - `_forever_` 안의 `Wow.exe` 실행 중 → "WoW가 실행 중입니다 (Wow)"로 막음
 
+6단계 (개발 서버, 가짜 폴더)
+- CLI로 백업 30개 추가(총 33개) → [연결 확인] 후 목록 자동 표시 "백업 33개 (메모 붙은 것 1개)"
+- 앱에서 백업 → "오래된 백업 3개를 정리했습니다" → 31개. 가장 오래된 메모 붙은 백업(`memo:첫 백업  "테스트"`)은 남음(restic CLI로도 확인)
+- 선택 없이 [선택 삭제] → 안내 / 확인 창 [아니오] → 그대로 / [예] → "백업 1개를 지웠습니다"
+- 600MB 백업을 도중에 취소한 직후 삭제 → 남은 잠금이 정리돼 정상 삭제
+- 다른 PC 이름으로 CLI 백업이 진행 중일 때 삭제 → "다른 작업이 저장소를 사용 중입니다 (DESKTOP-…, PID …)"
+
 ## 확인 못 한 것
 
 - 실제 WoW 설치 PC에서 자동 찾기(레지스트리·흔한 위치), PC방 PC 실행
 - 실제 맥 서버·HTTPS(Caddy) 연결 (9단계)
+- 백업이 수백 개·용량이 큰 저장소에서 목록·prune 속도 (`--no-cache`라 느릴 수 있음)
 - 폴더 선택 창에서 실제로 폴더를 고르는 흐름 (창이 열리는 것과 경로 바로잡기 로직은 따로 확인)

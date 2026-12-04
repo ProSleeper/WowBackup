@@ -80,6 +80,7 @@ namespace WowBackup
             RenderTargets();
             RenderRepoStatus();
             RenderBackupStatus();
+            RenderSnapshots();
         }
 
         // ================= WoW 폴더 (2단계) =================
@@ -308,8 +309,14 @@ namespace WowBackup
             {
                 Credentials creds = await ReadCredentialsAsync(needServer: true);
                 if (creds == null) return;
-                RepoCheck result = await new ResticRepo(_settings.ServerUrl, creds).CheckAsync();
+                var repo = new ResticRepo(_settings.ServerUrl, creds);
+                RepoCheck result = await repo.CheckAsync();
                 ShowRepoResult(result, created: false);
+                if (result.State == RepoState.Ok)
+                {
+                    SetSnapStatus("SnapLoading");
+                    await LoadSnapshotsAsync(repo);   // 연결되면 백업 목록도 바로 보여 준다
+                }
             }
             catch (Exception ex)
             {
@@ -354,6 +361,7 @@ namespace WowBackup
                 case RepoState.WrongPassword: SetRepoStatus(DotBad, "RepoWrongPassword"); break;
                 case RepoState.Unauthorized: SetRepoStatus(DotBad, "RepoUnauthorized"); break;
                 case RepoState.Unreachable: SetRepoStatus(DotBad, "RepoUnreachable", r.Detail); break;
+                case RepoState.Locked: SetRepoStatus(DotWarn, "RepoLocked", r.Detail); break;
                 default: SetRepoStatus(DotBad, "RepoError", r.Detail); break;
             }
         }
@@ -391,6 +399,8 @@ namespace WowBackup
         private string _backupKey = "BackupIdle";
         private object[] _backupArgs = new object[0];
         private int _backupFileErrors;
+        private int _backupPruned;           // 백업 뒤 자동 정리로 지운 개수, -1 = 실패
+        private string _backupPruneError;
         private bool _backupBusy;
         private CancellationTokenSource _backupCts;
 
@@ -404,7 +414,12 @@ namespace WowBackup
         private void RenderBackupStatus()
         {
             string text = Loc.Current.F(_backupKey, _backupArgs);
-            if (_backupFileErrors > 0 && _backupKey == "BackupDone") text += Loc.Current.F("BackupPartial", _backupFileErrors);
+            if (_backupKey == "BackupDone")
+            {
+                if (_backupFileErrors > 0) text += Loc.Current.F("BackupPartial", _backupFileErrors);
+                if (_backupPruned > 0) text += Loc.Current.F("BackupPruned", _backupPruned);
+                else if (_backupPruned < 0 && _backupPruneError != null) text += Loc.Current.F("BackupPruneFailed", _backupPruneError);
+            }
             BackupStatusText.Text = text;
         }
 
@@ -419,14 +434,17 @@ namespace WowBackup
             BackupProgressBar.Value = 0;
             MemoBox.IsEnabled = !busy;
             AutoFindButton.IsEnabled = PickButton.IsEnabled = !busy;
+            SnapRefreshButton.IsEnabled = SnapDeleteButton.IsEnabled = !busy;
             SetRepoBusy(busy);
             if (!busy) RepoInitButton.IsEnabled = _repoKey == "RepoNotFound";
         }
 
         private async void OnBackup(object sender, RoutedEventArgs e)
         {
-            if (_backupBusy || _repoBusy) return;
+            if (_backupBusy || _repoBusy || _snapBusy) return;
             _backupFileErrors = 0;
+            _backupPruned = 0;
+            _backupPruneError = null;
 
             string path = _settings.WowPath;
             if (string.IsNullOrEmpty(path) || !WowLocator.Inspect(path).Exists) { SetBackupStatus("BackupNeedFolder"); return; }
@@ -461,7 +479,8 @@ namespace WowBackup
 
             try
             {
-                BackupResult r = await new ResticRepo(_settings.ServerUrl, creds).BackupAsync(path, tags, progress, _backupCts.Token);
+                var repo = new ResticRepo(_settings.ServerUrl, creds);
+                BackupResult r = await repo.BackupAsync(path, tags, progress, _backupCts.Token);
                 if (r.Cancelled)
                 {
                     SetBackupStatus("BackupCancelled");
@@ -473,6 +492,9 @@ namespace WowBackup
                         BackupTargets.FormatBytes(r.BytesUploaded), BackupTargets.FormatBytes(r.BytesTotal), r.Seconds);
                     SetRepoStatus(DotOk, "RepoOk");
                     MemoBox.Text = "";
+                    CancelButton.IsEnabled = false;   // 정리 단계는 취소하지 않는다
+                    _backupPruned = await ApplyRetentionAsync(repo);
+                    RenderBackupStatus();
                 }
                 else
                 {
@@ -504,6 +526,147 @@ namespace WowBackup
         {
             _backupCts?.Cancel();   // 창을 닫으면 진행 중인 restic도 끝낸다
             base.OnClosing(e);
+        }
+
+        // ================= 백업 목록 (6단계) =================
+
+        public sealed class SnapshotRow
+        {
+            public string Id { get; set; }
+            public string ShortId { get; set; }
+            public string TimeText { get; set; }
+            public string MemoText { get; set; }
+            public string Host { get; set; }
+            public string FilesText { get; set; }
+            public string SizeText { get; set; }
+        }
+
+        private List<SnapshotInfo> _snapshots;   // null = 아직 안 불러옴
+        private string _snapKey = "SnapNotLoaded";
+        private object[] _snapArgs = new object[0];
+        private bool _snapBusy;
+
+        private void SetSnapStatus(string key, params object[] args)
+        {
+            _snapKey = key;
+            _snapArgs = args ?? new object[0];
+            RenderSnapStatus();
+        }
+
+        private void RenderSnapStatus()
+        {
+            string text = Loc.Current.F(_snapKey, _snapArgs);
+            if (_snapKey == "SnapDeleted" && _snapshots != null)
+                text += " " + (_snapshots.Count == 0 ? Loc.Current["SnapEmpty"]
+                    : Loc.Current.F("SnapCount", _snapshots.Count, _snapshots.Count(s => !string.IsNullOrEmpty(s.Memo))));
+            SnapStatusText.Text = text;
+        }
+
+        private void RenderSnapshots()
+        {
+            if (_snapshots == null) { SnapshotList.ItemsSource = null; RenderSnapStatus(); return; }
+            SnapshotList.ItemsSource = _snapshots.Select(s => new SnapshotRow
+            {
+                Id = s.Id,
+                ShortId = s.ShortId,
+                TimeText = s.Time.ToLocalTime().ToString("yyyy-MM-dd HH:mm"),
+                MemoText = s.Memo ?? (s.IsPreRestore ? Loc.Current["SnapPreRestore"] : ""),
+                Host = s.Host,
+                FilesText = s.Files.ToString("N0"),
+                SizeText = BackupTargets.FormatBytes(s.Bytes),
+            }).ToList();
+            RenderSnapStatus();
+        }
+
+        private void SetSnapBusy(bool busy)
+        {
+            _snapBusy = busy;
+            SnapRefreshButton.IsEnabled = SnapDeleteButton.IsEnabled = !busy && !_backupBusy;
+            BackupButton.IsEnabled = !busy && !_backupBusy;
+            SetRepoBusy(busy || _backupBusy);
+            if (!busy && !_backupBusy) RepoInitButton.IsEnabled = _repoKey == "RepoNotFound";
+        }
+
+        /// <summary>서버에서 목록을 다시 읽는다. 실패하면 false (원인은 연결 카드와 목록 상태에 표시).</summary>
+        private async Task<bool> LoadSnapshotsAsync(ResticRepo repo)
+        {
+            SnapshotListResult r = await repo.ListSnapshotsAsync();
+            if (r.Check.State != RepoState.Ok)
+            {
+                ShowRepoResult(r.Check, created: false);
+                SetSnapStatus("SnapFailed", RepoStatusText.Text);
+                return false;
+            }
+            _snapshots = r.Snapshots;
+            if (_snapshots.Count == 0) SetSnapStatus("SnapEmpty");
+            else SetSnapStatus("SnapCount", _snapshots.Count, _snapshots.Count(s => !string.IsNullOrEmpty(s.Memo)));
+            RenderSnapshots();
+            return true;
+        }
+
+        private async void OnSnapRefresh(object sender, RoutedEventArgs e)
+        {
+            if (_snapBusy || _backupBusy || _repoBusy) return;
+            if (ResticBundle.ExePath == null) { SetSnapStatus("ResticNotReady"); return; }
+            Credentials creds = await ReadCredentialsAsync(needServer: true);
+            if (creds == null) { SetSnapStatus("BackupNeedLogin"); return; }
+            SetSnapBusy(true);
+            SetSnapStatus("SnapLoading");
+            try
+            {
+                if (await LoadSnapshotsAsync(new ResticRepo(_settings.ServerUrl, creds))) SetRepoStatus(DotOk, "RepoOk");
+            }
+            catch (Exception ex) { SetSnapStatus("SnapFailed", ex.Message); }
+            finally { SetSnapBusy(false); }
+        }
+
+        private async void OnSnapDelete(object sender, RoutedEventArgs e)
+        {
+            if (_snapBusy || _backupBusy || _repoBusy) return;
+            var rows = SnapshotList.SelectedItems.OfType<SnapshotRow>().ToList();
+            if (rows.Count == 0) { SetSnapStatus("SnapDeleteNone"); return; }
+
+            string listText = string.Join("\n", rows.Take(10).Select(r => r.TimeText + "  " + r.ShortId + (r.MemoText.Length > 0 ? "  " + r.MemoText : "")))
+                              + (rows.Count > 10 ? "\n..." : "");
+            if (MessageBox.Show(this, Loc.Current.F("SnapDeleteConfirm", rows.Count, listText), Loc.Current["AppTitle"],
+                    MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes)
+                return;
+
+            Credentials creds = await ReadCredentialsAsync(needServer: true);
+            if (creds == null) { SetSnapStatus("BackupNeedLogin"); return; }
+            SetSnapBusy(true);
+            SetSnapStatus("SnapDeleting");
+            try
+            {
+                var repo = new ResticRepo(_settings.ServerUrl, creds);
+                RepoCheck r = await repo.ForgetAsync(rows.Select(x => x.Id));
+                if (r.State != RepoState.Ok)
+                {
+                    ShowRepoResult(r, created: false);
+                    SetSnapStatus("SnapFailed", RepoStatusText.Text);
+                    return;
+                }
+                await LoadSnapshotsAsync(repo);
+                SetSnapStatus("SnapDeleted", rows.Count);
+            }
+            catch (Exception ex) { SetSnapStatus("SnapFailed", ex.Message); }
+            finally { SetSnapBusy(false); }
+        }
+
+        /// <summary>백업 직후: 목록을 읽고 자동 정리 대상(최신 30개 밖 + 메모 없음)을 지운다. 지운 개수, 실패 시 -1.</summary>
+        private async Task<int> ApplyRetentionAsync(ResticRepo repo)
+        {
+            if (!await LoadSnapshotsAsync(repo)) return -1;
+            List<SnapshotInfo> old = ResticRepo.RetentionCandidates(_snapshots);
+            if (old.Count == 0) return 0;
+            RepoCheck r = await repo.ForgetAsync(old.Select(s => s.Id));
+            if (r.State != RepoState.Ok)
+            {
+                _backupPruneError = r.State == RepoState.Locked ? Loc.Current.F("RepoLocked", r.Detail) : (r.Detail ?? r.State.ToString());
+                return -1;
+            }
+            await LoadSnapshotsAsync(repo);
+            return old.Count;
         }
 
         // ================= 이벤트 =================
