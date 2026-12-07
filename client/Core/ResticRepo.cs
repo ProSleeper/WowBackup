@@ -270,6 +270,90 @@ namespace WowBackup.Core
             return m.Success ? m.Groups[2].Value + ", PID " + m.Groups[1].Value : LastLine(stderr ?? "");
         }
 
+        // ================= 복원 (7단계) =================
+
+        public const string PreRestoreTag = "pre-restore";
+
+        /// <summary>
+        /// 스냅샷 안의 애드온 폴더(바로 아래만)와 WTF 구조(전체)를 읽는다. 파일 내용은 받지 않는다.
+        /// </summary>
+        public async Task<SnapshotContentsResult> ListContentsAsync(string snapshotId)
+        {
+            RepoCheck probe = await ProbeAsync();
+            if (probe.State != RepoState.Ok) return new SnapshotContentsResult { Check = probe };
+
+            var nodes = new List<KeyValuePair<string, bool>>();
+            foreach (string args in new[]
+            {
+                "ls --json --no-lock " + QuoteArg(snapshotId) + " /Interface/AddOns",
+                "ls --json --no-lock " + QuoteArg(snapshotId) + " /WTF --recursive",
+            })
+            {
+                ResticResult r = await RunAsync(args, 10 * 60 * 1000);
+                if (r.ExitCode != 0) return new SnapshotContentsResult { Check = ErrorOf(r) };
+                foreach (string line in r.StdOut.Split('\n'))
+                {
+                    Dictionary<string, object> n = ParseJson(line.Trim());
+                    if (n == null || !(n.TryGetValue("struct_type", out object st) && st as string == "node")) continue;
+                    if (n.TryGetValue("path", out object p) && p is string path)
+                        nodes.Add(new KeyValuePair<string, bool>(path, n.TryGetValue("type", out object t) && t as string == "dir"));
+                }
+            }
+            return new SnapshotContentsResult { Check = new RepoCheck { State = RepoState.Ok }, Contents = SnapshotContents.From(nodes) };
+        }
+
+        /// <summary>
+        /// 고른 항목만 targetDir에 푼다 (restore --include-file). 진행 상황은 progress로, ct로 취소하면 restic을 끝낸다.
+        /// 고른 항목이 많아도 명령줄 길이 제한에 걸리지 않게 패턴은 파일로 넘긴다.
+        /// </summary>
+        public async Task<RestoreResult> RestoreAsync(string snapshotId, IEnumerable<string> relItems, string targetDir,
+            IProgress<BackupProgress> progress, CancellationToken ct)
+        {
+            RepoCheck probe = await ProbeAsync();
+            if (probe.State != RepoState.Ok) return new RestoreResult { Check = probe };
+
+            string includeFile = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(targetDir.TrimEnd('\\')), "include.txt");
+            System.IO.File.WriteAllLines(includeFile, relItems.Select(RestoreApplier.IncludePattern), new UTF8Encoding(false));
+
+            var result = new RestoreResult();
+            string args = "restore --json " + QuoteArg(snapshotId) + " --target " + QuoteArg(targetDir) + " --include-file " + QuoteArg(includeFile);
+            ResticResult r = await Task.Run(() => Run(args, Env(), null, int.MaxValue, line =>
+            {
+                Dictionary<string, object> msg = ParseJson(line);
+                if (msg == null || !msg.TryGetValue("message_type", out object type)) return;
+                switch (type as string)
+                {
+                    case "status":
+                        progress?.Report(new BackupProgress
+                        {
+                            Percent = Num(msg, "percent_done"),
+                            FilesDone = (long)Num(msg, "files_restored"),
+                            TotalFiles = (long)Num(msg, "total_files"),
+                            BytesDone = (long)Num(msg, "bytes_restored"),
+                            TotalBytes = (long)Num(msg, "total_bytes"),
+                        });
+                        break;
+                    case "summary":
+                        result.Files = (long)Num(msg, "files_restored");
+                        result.Bytes = (long)Num(msg, "bytes_restored");
+                        break;
+                    case "error":
+                        result.FileErrors++;
+                        break;
+                }
+            }, ct));
+
+            if (r.ExitCode == ExitCancelled)
+            {
+                result.Cancelled = true;
+                await Task.Delay(1500);
+                await RunAsync("unlock", 60000);
+                return result;
+            }
+            result.Check = r.ExitCode == 0 ? new RepoCheck { State = RepoState.Ok } : ErrorOf(r);
+            return result;
+        }
+
         // ================= restic 실행 =================
 
         private const int ExitCancelled = -2;
@@ -403,6 +487,20 @@ namespace WowBackup.Core
             if (string.IsNullOrEmpty(s.ShortId) && s.Id?.Length >= 8) s.ShortId = s.Id.Substring(0, 8);
             return s;
         }
+    }
+
+    public sealed class SnapshotContentsResult
+    {
+        public RepoCheck Check;
+        public SnapshotContents Contents;
+    }
+
+    public sealed class RestoreResult
+    {
+        public RepoCheck Check;
+        public bool Cancelled;
+        public long Files, Bytes;
+        public int FileErrors;
     }
 
     public sealed class BackupProgress

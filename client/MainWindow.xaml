@@ -8,77 +8,6 @@
         Background="#F4F5F7"
         FontFamily="Segoe UI, Malgun Gothic" FontSize="13"
         UseLayoutRounding="True" TextOptions.TextFormattingMode="Display">
-    <Window.Resources>
-        <SolidColorBrush x:Key="Accent" Color="#2F6FEB" />
-        <SolidColorBrush x:Key="AccentHover" Color="#1F5AD1" />
-        <SolidColorBrush x:Key="Muted" Color="#5B6470" />
-
-        <Style x:Key="Card" TargetType="Border">
-            <Setter Property="Background" Value="White" />
-            <Setter Property="CornerRadius" Value="8" />
-            <Setter Property="BorderBrush" Value="#E1E4E8" />
-            <Setter Property="BorderThickness" Value="1" />
-            <Setter Property="Padding" Value="18,16" />
-            <Setter Property="Margin" Value="0,0,0,14" />
-        </Style>
-
-        <Style x:Key="CardTitle" TargetType="TextBlock">
-            <Setter Property="FontSize" Value="15" />
-            <Setter Property="FontWeight" Value="SemiBold" />
-        </Style>
-
-        <Style TargetType="Button">
-            <Setter Property="Padding" Value="14,6" />
-            <Setter Property="Margin" Value="0,0,8,0" />
-            <Setter Property="MinWidth" Value="100" />
-            <Setter Property="Background" Value="White" />
-            <Setter Property="BorderBrush" Value="#C9CED6" />
-            <Setter Property="Foreground" Value="#1F2328" />
-            <Setter Property="Cursor" Value="Hand" />
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="Button">
-                        <Border x:Name="Bd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
-                                BorderThickness="1" CornerRadius="5" Padding="{TemplateBinding Padding}">
-                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
-                        </Border>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Bd" Property="Background" Value="#F0F2F5" />
-                            </Trigger>
-                            <Trigger Property="IsEnabled" Value="False">
-                                <Setter TargetName="Bd" Property="Opacity" Value="0.5" />
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
-
-        <Style x:Key="Primary" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
-            <Setter Property="Background" Value="{StaticResource Accent}" />
-            <Setter Property="BorderBrush" Value="{StaticResource Accent}" />
-            <Setter Property="Foreground" Value="White" />
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="Button">
-                        <Border x:Name="Bd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
-                                BorderThickness="1" CornerRadius="5" Padding="{TemplateBinding Padding}">
-                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
-                        </Border>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Bd" Property="Background" Value="{StaticResource AccentHover}" />
-                            </Trigger>
-                            <Trigger Property="IsEnabled" Value="False">
-                                <Setter TargetName="Bd" Property="Opacity" Value="0.5" />
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
-    </Window.Resources>
 
     <DockPanel>
         <!-- 상태 줄 -->
@@ -215,7 +144,7 @@
                     </StackPanel>
                 </Border>
 
-                <!-- 백업 / 복원 (다음 단계) -->
+                <!-- 5단계: 백업 -->
                 <Border Style="{StaticResource Card}">
                     <StackPanel>
                         <TextBlock Style="{StaticResource CardTitle}" Text="{Binding [BackupHeader], Source={x:Static c:Loc.Current}}" />
@@ -233,7 +162,6 @@
                                     Content="{Binding [BackupNow], Source={x:Static c:Loc.Current}}" />
                             <Button x:Name="CancelButton" Click="OnCancel" Visibility="Collapsed"
                                     Content="{Binding [Cancel], Source={x:Static c:Loc.Current}}" />
-                            <Button IsEnabled="False" Content="{Binding [Restore], Source={x:Static c:Loc.Current}}" />
                         </WrapPanel>
                         <ProgressBar x:Name="BackupProgressBar" Height="6" Margin="0,12,0,0" Minimum="0" Maximum="100"
                                      Visibility="Collapsed" Foreground="{StaticResource Accent}" BorderThickness="0" Background="#E6E9ED" />
@@ -247,7 +175,7 @@
                         <TextBlock Style="{StaticResource CardTitle}" Text="{Binding [SnapHeader], Source={x:Static c:Loc.Current}}" />
                         <TextBlock Text="{Binding [SnapHelp], Source={x:Static c:Loc.Current}}" Foreground="{StaticResource Muted}"
                                    TextWrapping="Wrap" Margin="0,4,0,10" />
-                        <ListView x:Name="SnapshotList" Height="220" BorderBrush="#D0D5DC" SelectionMode="Extended">
+                        <ListView x:Name="SnapshotList" Height="220" BorderBrush="#D0D5DC" SelectionMode="Extended" MouseDoubleClick="OnSnapDoubleClick">
                             <ListView.View>
                                 <GridView>
                                     <GridViewColumn Width="150" DisplayMemberBinding="{Binding TimeText}"
@@ -265,6 +193,8 @@
                             </ListView.View>
                         </ListView>
                         <WrapPanel Margin="0,10,0,0">
+                            <Button x:Name="RestoreButton" Style="{StaticResource Primary}" Click="OnRestore"
+                                    Content="{Binding [Restore], Source={x:Static c:Loc.Current}}" />
                             <Button x:Name="SnapRefreshButton" Click="OnSnapRefresh"
                                     Content="{Binding [SnapRefresh], Source={x:Static c:Loc.Current}}" />
                             <Button x:Name="SnapDeleteButton" Click="OnSnapDelete"

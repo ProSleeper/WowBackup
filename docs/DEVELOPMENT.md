@@ -6,8 +6,9 @@
 wow-backup/
   client/                 C# .NET Framework 4.8 WPF 클라이언트
     WowBackup.csproj      레거시 형식 csproj (MSBuild로 빌드, .NET SDK 불필요)
-    App.xaml(.cs)         시작점, 처리 안 된 오류 메시지
-    MainWindow.xaml(.cs)  메인 화면 (카드: WoW 폴더 / 백업 대상 / 저장소 연결 / 백업·복원 / 백업 목록)
+    App.xaml(.cs)         시작점, 처리 안 된 오류 메시지, 모든 창이 같이 쓰는 색·카드·버튼 스타일
+    MainWindow.xaml(.cs)  메인 화면 (카드: WoW 폴더 / 백업 대상 / 저장소 연결 / 백업 / 백업 목록·[복원...])
+    RestoreWindow.xaml(.cs) 복원 창: 애드온·WTF 체크 트리, 복원 전 자동 백업 → 받기 → 교체, 진행률·취소
     Core/
       AppSettings.cs      설정 (exe 옆 WowBackup.settings.json, 못 쓰면 %APPDATA%\WowBackup)
       Loc.cs              한글/영어 문구 사전. XAML은 {Binding [키], Source={x:Static c:Loc.Current}}
@@ -16,7 +17,8 @@ wow-backup/
       BackupTargets.cs    백업 대상 훑기: AddOns(.toc 제목·버전·크기), WTF 계정→서버→캐릭터, 크기 합계
       Credentials.cs      비밀번호 하나 → 서버 비밀번호 + 저장소 비밀번호 (v1), .htpasswd 줄, DPAPI 저장
       ResticRepo.cs       저장소 연결 확인(HTTP 확인 → restic), 저장소 만들기, 백업(--json 진행률·취소),
-                          스냅샷 목록·보관 정책 후보·삭제(forget --prune), restic 실행
+                          스냅샷 목록·보관 정책 후보·삭제(forget --prune), 스냅샷 내용(ls)·복원(restore), restic 실행
+      RestorePlan.cs      스냅샷 내용 정리(애드온/WTF 공용/계정 공용/서버→캐릭터), 복원 항목 교체·되돌리기(RestoreApplier)
       GameGuard.cs        WoW 실행 중인지 확인 (이름이 Wow로 시작, 실행 파일이 _forever_ 안)
       ResticBundle.cs     내장 restic 풀기·해시 확인
     Resources/            fetch-restic.ps1이 만드는 restic.exe.gz / .sha256 / .version (git 제외)
@@ -73,9 +75,10 @@ master = PBKDF2-HMAC-SHA256(비밀번호, salt = "wow-backup/v1/" + 소문자 �
 ## 백업 동작 (5단계)
 
 - 순서: 폴더·restic·입력 확인 → **WoW 실행 중이면 막음** → HTTP로 서버·저장소 확인 → `restic backup --json`.
-- 작업 폴더를 `_forever_`로 두고 `Interface\AddOns`, `WTF`를 상대 경로로 넘기지만, **restic은 스냅샷에 절대 경로를 저장**한다
-  (예: `C:\...\_forever_\WTF`, 트리 안에서는 `/C/.../_forever_/WTF`). 다른 PC로 복원(7·8단계)할 때는
-  스냅샷의 `paths`에서 `_forever_` 위치를 알아내 `restic restore <id>:<그 경로> --target ...` 식으로 하위 트리를 풀 것.
+- 작업 폴더를 `_forever_`로 두고 `Interface\AddOns`, `WTF`를 **상대 경로**로 넘긴다. 스냅샷 정보의 `paths`에는 절대 경로가
+  적히지만, **스냅샷 안의 트리는 `/Interface/AddOns/...`, `/WTF/...`로 상대 경로**다 (7단계에서 `restic ls`로 확인,
+  5단계 때 적었던 "트리도 절대 경로"는 틀린 내용이었음). 그래서 어느 PC·어느 설치 폴더로든 같은 경로로 복원된다.
+  → 백업 명령의 작업 폴더·상대 경로 방식을 바꾸면 복원이 깨지므로 **바꾸지 말 것**.
 - 태그: `wowbackup`, `manual`, 메모가 있으면 `memo:<메모>` (쉼표는 restic 태그 구분자라 공백으로 바꿈, 최대 100자).
   6단계 보관 정책은 `memo:` 태그가 있는 스냅샷을 지우지 않는다.
 - 호스트 이름은 PC 이름 그대로(어느 PC에서 백업했는지 보이게). 보관 정책은 PC 구분 없이 저장소 전체 기준(6단계 참고).
@@ -93,7 +96,7 @@ master = PBKDF2-HMAC-SHA256(비밀번호, salt = "wow-backup/v1/" + 소문자 �
 
 - 목록: `restic snapshots --json --no-lock --tag wowbackup` → 최신순. [연결 확인]이 "연결됨"이면 자동으로 불러오고,
   [목록 새로고침]으로 다시 읽는다. 열: 시간 / 메모 / PC / 파일 수 / 크기(`summary`) / 짧은 ID.
-  `pre-restore` 태그(7단계 복원 전 자동 백업)는 메모 칸에 "복원 전 자동 백업"으로 표시할 준비만 해 둠.
+  `pre-restore` 태그(7단계 복원 전 자동 백업)는 메모 칸에 "(복원 전 자동 백업)"으로 표시.
 - 보관 정책(`ResticRepo.RetentionCandidates`): 최신순으로 **31번째부터, 메모 없는 것**만 지울 후보.
   restic의 `forget --keep-last 30 --keep-tag ...`를 쓰지 않고 앱이 직접 고른다
   - `--keep-tag`는 태그 값이 정확히 같아야 해서 `memo:*` 같은 접두어 지정이 안 됨
@@ -105,6 +108,33 @@ master = PBKDF2-HMAC-SHA256(비밀번호, salt = "wow-backup/v1/" + 소문자 �
 - 삭제 순서: HTTP 확인 → `unlock`(끝난 작업 잠금 정리) → `forget --prune id...` (제한 30분).
   종료 코드 11(잠김) → "다른 작업이 저장소를 사용 중입니다 (PC, PID n)" — 다른 PC가 실제로 백업 중인 경우.
 - `--prune`이라 지운 백업만 쓰던 데이터, 취소한 백업이 남긴 조각도 이때 서버에서 정리된다.
+
+## 복원 (7단계)
+
+- 열기: 백업 목록에서 **하나** 고르고 [복원...] (또는 두 번 클릭). 폴더·restic·로그인 정보 확인 후 `RestoreWindow`를 띄운다.
+- 내용 읽기: `ls --json --no-lock <id> /Interface/AddOns`(바로 아래만 = 애드온 폴더) + `ls --json --no-lock <id> /WTF --recursive`.
+  파일 내용은 받지 않는다. `SnapshotContents.From`이 아래처럼 나눈다:
+  - 애드온: `/Interface/AddOns/<폴더>` (AddOns 바로 아래 파일은 무시)
+  - WTF 공용: `/WTF` 바로 아래에서 `Account` 폴더를 뺀 것 (Config.wtf 등)
+  - 계정 공용: `/WTF/Account/<계정>` 바로 아래 파일 + `SavedVariables` 폴더 (서버 폴더 바로 아래 파일도 여기에)
+  - 캐릭터: `/WTF/Account/<계정>/<서버>/<캐릭터>` 폴더
+- 창: 왼쪽 애드온, 오른쪽 WTF(공용 → 계정 → 계정 공용 / 서버 → 캐릭터) 체크 트리. 부모를 누르면 자식 전체, 일부만이면 중간 상태.
+  이 PC에 없는 애드온은 "— 이 PC에 없음" 표시. 처음엔 아무것도 안 골라져 있음, [모두 선택]/[선택 해제].
+  옵션 "이 백업에 없는 애드온은 이 PC에서 지우기 (n개)" (기본 꺼짐, 고른 항목과 상관없이 백업에 없는 애드온 전부 대상).
+- 단위는 **항목 교체**: 고른 애드온 폴더·캐릭터 폴더는 통째로 백업 것으로 바뀜(백업 뒤 생긴 파일도 사라짐).
+  공용·계정 공용은 그 아래 항목(파일, SavedVariables 폴더)별로 교체. 고르지 않은 것·백업에 없는 것은 그대로.
+- 순서 ([복원] → 게임 실행 중이면 막음 → 예/아니오 확인 창에 고른 것 나열):
+  1. `RestoreApplier.Prepare`: `_forever_\.wowbackup-restore\` 비움. 단 `old`에 **파일**이 남아 있으면(지난 복원이 되돌리기까지 실패)
+     지우지 않고 막으며 경로를 알려 줌.
+  2. 복원 전 자동 백업: `backup` 태그 `wowbackup`, `pre-restore` (메모 없음 → 자동 정리 대상). 이 PC에 AddOns·WTF가 둘 다 없으면 건너뜀.
+     실패하면 복원하지 않음. 이 백업 뒤에는 자동 정리를 하지 않는다(지금 복원하는 백업이 31번째로 밀려 지워지지 않게).
+  3. `restore --json <id> --target <작업>\new --include-file <작업>\include.txt` — 고른 항목만 받음.
+     패턴은 `/` + 상대 경로, 글롭 문자 `* ? [`는 `[*]`처럼 감쌈. 파일로 넘겨 명령줄 길이 제한을 피하고, 한글 이름도 UTF-8로 그대로 됨.
+  4. `RestoreApplier.Apply`: 항목마다 기존 것을 `old`로 옮기고 `new`의 것을 제자리로 옮김(같은 드라이브라 바로 끝남).
+     실패하면 거꾸로 되돌리고, 다 되돌리면 `old`도 지운다. 끝나면 작업 폴더 삭제(성공 시 원본은 복원 전 백업에 있음).
+- 취소: 1~3단계(복원 전 백업, 받기)만 가능 → restic을 끝내고 `unlock`, 작업 폴더 삭제, 이 PC는 그대로. 4단계(교체) 중에는 취소·창 닫기 막음.
+- 끝나면 메인 창이 백업 대상을 다시 훑고 목록을 다시 읽는다 (맨 위에 "(복원 전 자동 백업)").
+- 8단계(다른 PC): 폴더 경로는 이미 상관없음. 남은 것은 계정·캐릭터 이름이 다른 PC일 때 연결해 주는 것.
 
 ## 개발용 서버 쓰는 법
 
@@ -123,8 +153,8 @@ master = PBKDF2-HMAC-SHA256(비밀번호, salt = "wow-backup/v1/" + 소문자 �
 | 4 | 저장소 연결 설정 (서버 주소·사용자·비밀번호, 연결 확인, 저장소 만들기, 서버 계정 줄, 비밀번호 저장 여부) | ✅ 완료 (2026-12-04) |
 | 5 | 백업 실행 (게임 실행 중 차단, 메모, 진행률, 취소) | ✅ 완료 (2026-12-04) |
 | 6 | 스냅샷 목록·삭제·보관 정책 (최근 30개 + 메모 붙은 것 유지) | ✅ 완료 (2026-12-04) |
-| 7 | 복원 (전체/WTF만/애드온별/캐릭터별, 복원 전 자동 백업) | **다음** |
-| 8 | 다른 PC로 복원 (계정·캐릭터 이름 연결) | |
+| 7 | 복원 (전체/WTF만/애드온별/캐릭터별, 복원 전 자동 백업) | ✅ 완료 (2026-12-07) |
+| 8 | 다른 PC로 복원 (계정·캐릭터 이름 연결) | **다음** |
 | 9 | 서버 구성 (맥: Caddy + rest-server, launchd, 잠자기 방지) | |
 | 10 | 배포 정리 | |
 | 차후 | 애드온 업데이트 알림, 종료 시 자동 백업 | |
@@ -166,9 +196,24 @@ UI는 UI Automation 스크립트로 버튼 누르기·값 넣기·문구 읽기,
 - 600MB 백업을 도중에 취소한 직후 삭제 → 남은 잠금이 정리돼 정상 삭제
 - 다른 PC 이름으로 CLI 백업이 진행 중일 때 삭제 → "다른 작업이 저장소를 사용 중입니다 (DESKTOP-…, PID …)"
 
+7단계 (개발 서버, 가짜 폴더에 캐릭터 파일·계정 설정·한글 캐릭터 `한글캐릭` 추가) — 스크립트 `uitest7.ps1`, `uitest7b.ps1`(세션 임시 폴더)
+- 메모 "복원 기준"으로 백업 → 이 PC를 바꿈(Details 수정, WeakAuras 삭제, NewAddon 추가, Config.wtf·Char1·한글캐릭 수정, Char1에 새 파일)
+- 선택 없이 [복원...] → "하나만 선택해 주세요"
+- 일부 복원(Details, WeakAuras "— 이 PC에 없음", Char1, 한글캐릭) → "4개 항목 교체 · 복원 전 백업 xxxx"
+  - 고른 것만 원래대로, Char1의 백업 뒤 생긴 파일은 사라짐(폴더 통째 교체), 안 고른 Config.wtf·NewAddon은 그대로, 작업 폴더 삭제됨
+  - 목록 맨 위에 "(복원 전 자동 백업)" 행
+- `_forever_\Wow.exe` 실행 중 → 복원 창에서 "WoW가 실행 중입니다"로 막음
+- [모두 선택] + "백업에 없는 애드온 지우기" → "10개 항목 교체, 애드온 1개 삭제", NewAddon 삭제·Config.wtf·계정 설정 원래대로
+- 600MB 애드온 복원 중 "받는 중 3%"에서 [취소] → "이 PC의 파일은 바뀌지 않았습니다", 폴더·작업 폴더 없음 → 다시 끝까지 → 150개 복원
+- `old`에 파일이 남아 있으면 → "지난번 복원이 중간에 끊겨…" + 경로 안내로 막음
+- 캐릭터 폴더 안 파일을 잠가 교체 중 실패 → "복원 실패 … 원래대로 두었습니다", 먼저 교체됐던 Details·Config.wtf도 이 PC의 것으로 되돌아옴,
+  작업 폴더 삭제됨(처음엔 빈 폴더가 `old`에 남아 다음 복원을 막는 문제가 있어 고침)
+
 ## 확인 못 한 것
 
 - 실제 WoW 설치 PC에서 자동 찾기(레지스트리·흔한 위치), PC방 PC 실행
 - 실제 맥 서버·HTTPS(Caddy) 연결 (9단계)
 - 백업이 수백 개·용량이 큰 저장소에서 목록·prune 속도 (`--no-cache`라 느릴 수 있음)
+- 실제 WoW의 큰 WTF(파일 수천 개)에서 복원 창 내용 읽기(`ls --recursive`) 속도, 영어 화면의 복원 창 모양
+- 복원 창 체크 상자를 마우스로 누르는 흐름 (테스트는 UI Automation으로 켬)
 - 폴더 선택 창에서 실제로 폴더를 고르는 흐름 (창이 열리는 것과 경로 바로잡기 로직은 따로 확인)

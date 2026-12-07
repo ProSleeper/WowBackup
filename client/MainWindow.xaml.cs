@@ -434,7 +434,7 @@ namespace WowBackup
             BackupProgressBar.Value = 0;
             MemoBox.IsEnabled = !busy;
             AutoFindButton.IsEnabled = PickButton.IsEnabled = !busy;
-            SnapRefreshButton.IsEnabled = SnapDeleteButton.IsEnabled = !busy;
+            SnapRefreshButton.IsEnabled = SnapDeleteButton.IsEnabled = RestoreButton.IsEnabled = !busy;
             SetRepoBusy(busy);
             if (!busy) RepoInitButton.IsEnabled = _repoKey == "RepoNotFound";
         }
@@ -581,7 +581,7 @@ namespace WowBackup
         private void SetSnapBusy(bool busy)
         {
             _snapBusy = busy;
-            SnapRefreshButton.IsEnabled = SnapDeleteButton.IsEnabled = !busy && !_backupBusy;
+            SnapRefreshButton.IsEnabled = SnapDeleteButton.IsEnabled = RestoreButton.IsEnabled = !busy && !_backupBusy;
             BackupButton.IsEnabled = !busy && !_backupBusy;
             SetRepoBusy(busy || _backupBusy);
             if (!busy && !_backupBusy) RepoInitButton.IsEnabled = _repoKey == "RepoNotFound";
@@ -667,6 +667,42 @@ namespace WowBackup
             }
             await LoadSnapshotsAsync(repo);
             return old.Count;
+        }
+
+        // ================= 복원 (7단계) =================
+
+        private void OnSnapDoubleClick(object sender, System.Windows.Input.MouseButtonEventArgs e)
+        {
+            if (e.OriginalSource is DependencyObject d && ItemsControl.ContainerFromElement(SnapshotList, d) is ListViewItem)
+                OnRestore(sender, e);
+        }
+
+        private async void OnRestore(object sender, RoutedEventArgs e)
+        {
+            if (_snapBusy || _backupBusy || _repoBusy) return;
+            var rows = SnapshotList.SelectedItems.OfType<SnapshotRow>().ToList();
+            SnapshotInfo snap = rows.Count == 1 ? _snapshots?.FirstOrDefault(s => s.Id == rows[0].Id) : null;
+            if (snap == null) { SetSnapStatus("RestoreSelectOne"); return; }
+
+            string path = _settings.WowPath;
+            if (string.IsNullOrEmpty(path) || !WowLocator.Inspect(path).Exists) { SetSnapStatus("BackupNeedFolder"); return; }
+            if (ResticBundle.ExePath == null) { SetSnapStatus("ResticNotReady"); return; }
+            Credentials creds = await ReadCredentialsAsync(needServer: true);
+            if (creds == null) { SetSnapStatus("BackupNeedLogin"); return; }
+
+            var repo = new ResticRepo(_settings.ServerUrl, creds);
+            var win = new RestoreWindow(repo, snap, path) { Owner = this };
+            win.ShowDialog();
+            if (!win.Restored) return;
+
+            // 복원 뒤: 백업 대상을 다시 훑고, 목록에 "복원 전 자동 백업"이 보이게 다시 읽는다
+            RefreshWow();
+            StartScan();
+            SetSnapBusy(true);
+            SetSnapStatus("SnapLoading");
+            try { await LoadSnapshotsAsync(repo); }
+            catch (Exception ex) { SetSnapStatus("SnapFailed", ex.Message); }
+            finally { SetSnapBusy(false); }
         }
 
         // ================= 이벤트 =================

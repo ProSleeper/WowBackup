@@ -65,10 +65,15 @@
     <Compile Include="MainWindow.xaml.cs">
       <DependentUpon>MainWindow.xaml</DependentUpon>
     </Compile>
+    <Page Include="RestoreWindow.xaml" />
+    <Compile Include="RestoreWindow.xaml.cs">
+      <DependentUpon>RestoreWindow.xaml</DependentUpon>
+    </Compile>
     <Compile Include="Core\AppSettings.cs" />
     <Compile Include="Core\BackupTargets.cs" />
     <Compile Include="Core\Credentials.cs" />
     <Compile Include="Core\ResticRepo.cs" />
+    <Compile Include="Core\RestorePlan.cs" />
     <Compile Include="Core\FolderPicker.cs" />
     <Compile Include="Core\GameGuard.cs" />
     <Compile Include="Core\Loc.cs" />
