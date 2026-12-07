@@ -23,6 +23,9 @@ namespace WowBackup
             public string Label { get; set; }
             public string Kind { get; set; }               // addon / character / other (요약 개수용)
             public string Name { get; set; }               // 확인 창에 보여 줄 이름
+            public string Account { get; set; }            // 계정 공용·캐릭터 줄: 백업 안 계정 이름 (8단계 위치 연결용)
+            public string Realm { get; set; }              // 캐릭터 줄: 서버
+            public string Character { get; set; }          // 캐릭터 줄: 캐릭터 이름
             public List<string> Items { get; } = new List<string>();   // 이 줄을 고르면 복원할 항목 (_forever_ 기준 상대 경로)
             public ObservableCollection<PickNode> Children { get; } = new ObservableCollection<PickNode>();
             public PickNode Parent { get; private set; }
@@ -69,10 +72,57 @@ namespace WowBackup
             }
         }
 
+        /// <summary>복원 위치 목록의 선택지 하나: 이 PC의 계정, 또는 (계정 안의) 서버/캐릭터.</summary>
+        public sealed class MapOption
+        {
+            public string Label { get; set; }
+            public string Account { get; set; }
+            public string Realm { get; set; }
+            public string Character { get; set; }
+            public override string ToString() => Label;
+        }
+
+        /// <summary>복원 위치 한 줄: 백업의 계정(또는 캐릭터) → 이 PC의 어디로.</summary>
+        public sealed class MapRow : INotifyPropertyChanged
+        {
+            public string Label { get; set; }
+            public Thickness Indent { get; set; }
+            public double LabelWidth => 230 - Indent.Left;   // 들여써도 오른쪽 선택 상자는 같은 줄에 맞춤
+            public bool IsAccount { get; set; }
+            public string SourceAccount { get; set; }
+            public string SourceRealm { get; set; }
+            public string SourceCharacter { get; set; }
+            public List<MapOption> Options { get; } = new List<MapOption>();
+            public Action<MapRow> Changed;
+            public event PropertyChangedEventHandler PropertyChanged;
+
+            private MapOption _target;
+            public MapOption Target
+            {
+                get => _target;
+                set
+                {
+                    if (value == null || value == _target) return;
+                    _target = value;
+                    PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Target)));
+                    Changed?.Invoke(this);
+                }
+            }
+        }
+
         private readonly ResticRepo _repo;
         private readonly SnapshotInfo _snap;
         private readonly string _forever;
         private readonly List<PickNode> _roots = new List<PickNode>();
+        private SnapshotContents _contents;
+        // 이 PC의 WTF\Account: 계정 → (서버, 캐릭터) 목록
+        private Dictionary<string, List<(string realm, string character)>> _local =
+            new Dictionary<string, List<(string, string)>>(StringComparer.OrdinalIgnoreCase);
+        // 사용자가 고른 복원 위치 (선택이 바뀌어 목록을 다시 만들어도 유지)
+        private readonly Dictionary<string, string> _accountTargets = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, (string realm, string character)> _charTargets =
+            new Dictionary<string, (string, string)>(StringComparer.OrdinalIgnoreCase);
+        private bool _refreshQueued;
         private List<string> _extraAddOns = new List<string>();
         private bool _busy, _applying;
         private CancellationTokenSource _cts;
@@ -108,6 +158,8 @@ namespace WowBackup
                 SnapshotContentsResult r = await _repo.ListContentsAsync(_snap.Id);
                 if (r.Check.State != RepoState.Ok) { StatusText.Text = Loc.Current.F("RestoreLoadFailed", Describe(r.Check)); return; }
                 if (r.Contents.IsEmpty) { StatusText.Text = Loc.Current["RestoreEmptySnapshot"]; return; }
+                _contents = r.Contents;
+                _local = ScanLocalAccounts();
                 BuildTrees(r.Contents);
                 StatusText.Text = "";
                 StartButton.IsEnabled = SelectAllButton.IsEnabled = SelectNoneButton.IsEnabled = true;
@@ -163,6 +215,7 @@ namespace WowBackup
                         Label = Loc.Current.F("RestoreAccountCommon", acc.CommonItems.Count),
                         Kind = "other",
                         Name = Loc.Current.F("RestoreAccountCommonName", acc.Name),
+                        Account = acc.Name,
                     });
                     n.Items.AddRange(acc.CommonItems);
                 }
@@ -171,7 +224,11 @@ namespace WowBackup
                     var realmNode = accNode.Add(new PickNode { Label = Loc.Current.F("RestoreRealm", realm.Name), IsExpanded = true, Kind = "group" });
                     foreach (string ch in realm.Characters.OrderBy(x => x, StringComparer.OrdinalIgnoreCase))
                     {
-                        var n = realmNode.Add(new PickNode { Label = ch, Kind = "character", Name = ch + " - " + realm.Name });
+                        var n = realmNode.Add(new PickNode
+                        {
+                            Label = ch, Kind = "character", Name = ch + " - " + realm.Name,
+                            Account = acc.Name, Realm = realm.Name, Character = ch,
+                        });
                         n.Items.Add(SnapshotContents.CharacterRel(acc.Name, realm.Name, ch));
                     }
                     if (realmNode.Children.Count == 0) accNode.Children.Remove(realmNode);
@@ -189,8 +246,160 @@ namespace WowBackup
         private List<PickNode> Selected() => _roots.SelectMany(r => r.CheckedLeaves()).ToList();
         private bool DeleteExtra => DeleteExtraBox.IsEnabled && DeleteExtraBox.IsChecked == true;
 
-        private void OnNodeChanged() => UpdateSummary();
+        // 모두 선택 등으로 체크가 수십 번 바뀌어도 화면 갱신은 한 번만
+        private void OnNodeChanged()
+        {
+            if (_refreshQueued) return;
+            _refreshQueued = true;
+            Dispatcher.BeginInvoke(new Action(() => { _refreshQueued = false; RebuildMap(); UpdateSummary(); }),
+                System.Windows.Threading.DispatcherPriority.Background);
+        }
+
         private void OnSelectionChanged(object sender, RoutedEventArgs e) => UpdateSummary();
+
+        // ================= 복원 위치 (8단계: 다른 PC·다른 캐릭터로) =================
+
+        /// <summary>이 PC의 WTF\Account 아래 계정 → (서버, 캐릭터) 목록</summary>
+        private Dictionary<string, List<(string realm, string character)>> ScanLocalAccounts()
+        {
+            var result = new Dictionary<string, List<(string, string)>>(StringComparer.OrdinalIgnoreCase);
+            string accounts = Path.Combine(_forever, "WTF", "Account");
+            if (!Directory.Exists(accounts)) return result;
+            try
+            {
+                foreach (string acc in Directory.GetDirectories(accounts))
+                {
+                    string accName = Path.GetFileName(acc);
+                    if (accName.Equals("SavedVariables", StringComparison.OrdinalIgnoreCase)) continue;
+                    var chars = new List<(string, string)>();
+                    foreach (string realm in Directory.GetDirectories(acc))
+                    {
+                        string realmName = Path.GetFileName(realm);
+                        if (realmName.Equals("SavedVariables", StringComparison.OrdinalIgnoreCase)) continue;
+                        foreach (string ch in Directory.GetDirectories(realm)) chars.Add((realmName, Path.GetFileName(ch)));
+                    }
+                    result[accName] = chars.OrderBy(x => x.Item1, StringComparer.OrdinalIgnoreCase)
+                                           .ThenBy(x => x.Item2, StringComparer.OrdinalIgnoreCase).ToList();
+                }
+            }
+            catch { /* 읽을 수 없으면 같은 이름으로만 복원 */ }
+            return result;
+        }
+
+        /// <summary>
+        /// 기본 복원 계정: 이 PC에 같은 이름이 있으면 그것, 없고 백업·이 PC 모두 계정이 하나뿐이면 이 PC의 그 계정
+        /// (PC마다 계정 폴더 이름만 다른 흔한 경우), 아니면 같은 이름으로 새로 만듦.
+        /// </summary>
+        private string DefaultAccount(string source)
+        {
+            if (_local.ContainsKey(source)) return _local.Keys.First(k => k.Equals(source, StringComparison.OrdinalIgnoreCase));
+            if (_local.Count == 1 && _contents != null && _contents.Accounts.Count == 1) return _local.Keys.First();
+            return source;
+        }
+
+        private string TargetAccount(string source) =>
+            _accountTargets.TryGetValue(source, out string t) ? t : DefaultAccount(source);
+
+        private (string realm, string character) TargetCharacter(PickNode n) =>
+            _charTargets.TryGetValue(n.Account + "/" + n.Realm + "/" + n.Character, out var t) ? t : (n.Realm, n.Character);
+
+        private bool LocalHasCharacter(string account, string realm, string character) =>
+            _local.TryGetValue(account, out var list) && list.Any(x =>
+                x.realm.Equals(realm, StringComparison.OrdinalIgnoreCase) && x.character.Equals(character, StringComparison.OrdinalIgnoreCase));
+
+        /// <summary>고른 계정 공용·캐릭터에 대해 "백업 → 이 PC" 목록을 만든다. 고른 WTF 계정 항목이 없으면 숨긴다.</summary>
+        private void RebuildMap()
+        {
+            if (MapList == null) return;
+            List<PickNode> sel = Selected().Where(n => n.Account != null).ToList();
+            if (sel.Count == 0) { MapPanel.Visibility = Visibility.Collapsed; MapList.ItemsSource = null; return; }
+
+            var rows = new List<MapRow>();
+            foreach (var group in sel.GroupBy(n => n.Account, StringComparer.OrdinalIgnoreCase).OrderBy(g => g.Key, StringComparer.OrdinalIgnoreCase))
+            {
+                string src = group.Key, target = TargetAccount(src);
+                var accRow = new MapRow { Label = Loc.Current.F("RestoreAccount", src), IsAccount = true, SourceAccount = src, Indent = new Thickness(0) };
+                foreach (string acc in _local.Keys.OrderBy(k => k, StringComparer.OrdinalIgnoreCase))
+                    accRow.Options.Add(new MapOption { Label = Loc.Current.F("RestoreAccount", acc), Account = acc });
+                if (!_local.ContainsKey(src))
+                    accRow.Options.Insert(0, new MapOption { Label = Loc.Current.F("RestoreMapNew", Loc.Current.F("RestoreAccount", src)), Account = src });
+                accRow.Target = accRow.Options.First(o => o.Account.Equals(target, StringComparison.OrdinalIgnoreCase));
+                accRow.Changed = OnAccountTargetChanged;
+                rows.Add(accRow);
+
+                foreach (PickNode ch in group.Where(n => n.Kind == "character"))
+                {
+                    var row = new MapRow
+                    {
+                        Label = ch.Name, SourceAccount = src, SourceRealm = ch.Realm, SourceCharacter = ch.Character,
+                        Indent = new Thickness(16, 0, 0, 0),
+                    };
+                    string same = ch.Realm + " / " + ch.Character;
+                    row.Options.Add(new MapOption
+                    {
+                        Label = Loc.Current.F("RestoreMapSame", LocalHasCharacter(target, ch.Realm, ch.Character) ? same : Loc.Current.F("RestoreMapNew", same)),
+                        Account = target, Realm = ch.Realm, Character = ch.Character,
+                    });
+                    if (_local.TryGetValue(target, out var localChars))
+                        foreach (var (realm, character) in localChars)
+                            if (!(realm.Equals(ch.Realm, StringComparison.OrdinalIgnoreCase) && character.Equals(ch.Character, StringComparison.OrdinalIgnoreCase)))
+                                row.Options.Add(new MapOption { Label = realm + " / " + character, Account = target, Realm = realm, Character = character });
+                    var (tr, tc) = TargetCharacter(ch);
+                    row.Target = row.Options.FirstOrDefault(o => o.Realm.Equals(tr, StringComparison.OrdinalIgnoreCase) && o.Character.Equals(tc, StringComparison.OrdinalIgnoreCase))
+                                 ?? row.Options[0];
+                    row.Changed = OnCharacterTargetChanged;
+                    rows.Add(row);
+                }
+            }
+            MapList.ItemsSource = rows;
+            MapPanel.Visibility = Visibility.Visible;
+        }
+
+        private void OnAccountTargetChanged(MapRow row)
+        {
+            _accountTargets[row.SourceAccount] = row.Target.Account;
+            // 계정이 바뀌면 그 계정의 캐릭터 선택지도 바뀌므로 캐릭터 위치는 같은 이름으로 되돌린다
+            foreach (string key in _charTargets.Keys.Where(k => k.StartsWith(row.SourceAccount + "/", StringComparison.OrdinalIgnoreCase)).ToList())
+                _charTargets.Remove(key);
+            Dispatcher.BeginInvoke(new Action(RebuildMap), System.Windows.Threading.DispatcherPriority.Background);
+        }
+
+        private void OnCharacterTargetChanged(MapRow row) =>
+            _charTargets[row.SourceAccount + "/" + row.SourceRealm + "/" + row.SourceCharacter] = (row.Target.Realm, row.Target.Character);
+
+        /// <summary>고른 항목 → (백업 안 경로, 이 PC에 넣을 경로). 확인 창에 보일 이름도 함께.</summary>
+        private List<(PickNode node, string label, List<KeyValuePair<string, string>> items)> Plan(List<PickNode> sel)
+        {
+            var plan = new List<(PickNode, string, List<KeyValuePair<string, string>>)>();
+            foreach (PickNode n in sel)
+            {
+                var items = new List<KeyValuePair<string, string>>();
+                string label = n.Name;
+                if (n.Kind == "character")
+                {
+                    string acc = TargetAccount(n.Account);
+                    var (realm, character) = TargetCharacter(n);
+                    string dst = SnapshotContents.CharacterRel(acc, realm, character);
+                    items.Add(new KeyValuePair<string, string>(n.Items[0], dst));
+                    if (!dst.Equals(n.Items[0], StringComparison.OrdinalIgnoreCase))
+                        label = Loc.Current.F("RestoreMapArrow", n.Name, acc + " / " + realm + " / " + character);
+                }
+                else if (n.Account != null)
+                {
+                    string acc = TargetAccount(n.Account);
+                    string srcRoot = SnapshotContents.AccountRel(n.Account), dstRoot = SnapshotContents.AccountRel(acc);
+                    foreach (string rel in n.Items) items.Add(new KeyValuePair<string, string>(rel, dstRoot + rel.Substring(srcRoot.Length)));
+                    if (!acc.Equals(n.Account, StringComparison.OrdinalIgnoreCase))
+                        label = Loc.Current.F("RestoreMapArrow", n.Name, Loc.Current.F("RestoreAccount", acc));
+                }
+                else
+                {
+                    foreach (string rel in n.Items) items.Add(new KeyValuePair<string, string>(rel, rel));
+                }
+                plan.Add((n, label, items));
+            }
+            return plan;
+        }
 
         private void UpdateSummary()
         {
@@ -211,7 +420,7 @@ namespace WowBackup
         {
             _busy = busy;
             StartButton.IsEnabled = SelectAllButton.IsEnabled = SelectNoneButton.IsEnabled = !busy;
-            AddOnTree.IsEnabled = WtfTree.IsEnabled = !busy;
+            AddOnTree.IsEnabled = WtfTree.IsEnabled = MapList.IsEnabled = !busy;
             DeleteExtraBox.IsEnabled = !busy && _extraAddOns.Count > 0;
             CloseButton.IsEnabled = !busy;
             CancelRunButton.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
@@ -239,7 +448,12 @@ namespace WowBackup
             string game = GameGuard.FindRunningGame(_forever);
             if (game != null) { StatusText.Text = Loc.Current.F("BackupGameRunning", game); return; }
 
-            var names = sel.Select(n => "· " + n.Name).ToList();
+            var plan = Plan(sel);
+            List<KeyValuePair<string, string>> pairs = plan.SelectMany(x => x.items).ToList();
+            string dup = pairs.GroupBy(x => x.Value, StringComparer.OrdinalIgnoreCase).Where(g => g.Count() > 1).Select(g => g.Key).FirstOrDefault();
+            if (dup != null) { StatusText.Text = Loc.Current.F("RestoreMapDuplicate", dup); return; }
+
+            var names = plan.Select(x => "· " + x.label).ToList();
             string listText = string.Join("\n", names.Take(12)) + (names.Count > 12 ? "\n· ... (+" + (names.Count - 12) + ")" : "");
             if (deleteExtra)
                 listText += Loc.Current.F("RestoreConfirmDelete", _extraAddOns.Count,
@@ -253,7 +467,7 @@ namespace WowBackup
             catch (Exception ex) { StatusText.Text = Loc.Current.F("RestoreFailed", ex.Message); return; }
             if (leftover != null) { StatusText.Text = Loc.Current.F("RestoreLeftover", leftover); return; }
 
-            List<string> items = sel.SelectMany(n => n.Items).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            List<string> items = pairs.Select(x => x.Key).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
             List<string> deletes = deleteExtra ? _extraAddOns.Select(SnapshotContents.AddOnRel).ToList() : new List<string>();
             bool succeeded = false;
             _cts = new CancellationTokenSource();
@@ -289,7 +503,7 @@ namespace WowBackup
                 CancelRunButton.IsEnabled = false;
                 RunProgressBar.IsIndeterminate = true;
                 StatusText.Text = Loc.Current["RestoreApplying"];
-                var (replaced, deleted) = await Task.Run(() => RestoreApplier.Apply(_forever, items, deletes));
+                var (replaced, deleted) = await Task.Run(() => RestoreApplier.Apply(_forever, pairs, deletes));
                 succeeded = true;
                 Restored = true;
                 string del = deleted > 0 ? Loc.Current.F("RestoreDoneDeleted", deleted) : "";

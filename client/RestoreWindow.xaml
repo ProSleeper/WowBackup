@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:c="clr-namespace:WowBackup.Core"
         Title="{Binding [RestoreTitle], Source={x:Static c:Loc.Current}}"
-        Width="820" Height="700" MinWidth="640" MinHeight="520"
+        Width="840" Height="780" MinWidth="640" MinHeight="560"
         WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
         Background="#F4F5F7"
         FontFamily="Segoe UI, Malgun Gothic" FontSize="13"
@@ -56,6 +56,31 @@
             <TextBlock Text="{Binding [RestoreHelp], Source={x:Static c:Loc.Current}}" Foreground="{StaticResource Muted}"
                        TextWrapping="Wrap" Margin="0,6,0,10" />
         </StackPanel>
+
+        <!-- 8단계: 복원 위치 (고른 계정 공용·캐릭터가 있을 때만 보임) -->
+        <Border x:Name="MapPanel" DockPanel.Dock="Bottom" Visibility="Collapsed" Margin="0,10,0,0" Background="White"
+                BorderBrush="#D0D5DC" BorderThickness="1" CornerRadius="4" Padding="10,8">
+            <StackPanel>
+                <TextBlock FontWeight="SemiBold" Text="{Binding [RestoreMapHeader], Source={x:Static c:Loc.Current}}" />
+                <TextBlock FontSize="12" Foreground="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,2,0,6"
+                           Text="{Binding [RestoreMapHelp], Source={x:Static c:Loc.Current}}" />
+                <ScrollViewer MaxHeight="150" VerticalScrollBarVisibility="Auto">
+                    <ItemsControl x:Name="MapList">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <DockPanel Margin="0,2">
+                                    <TextBlock Text="{Binding Label}" Width="{Binding LabelWidth}" Margin="{Binding Indent}" VerticalAlignment="Center"
+                                               TextTrimming="CharacterEllipsis" ToolTip="{Binding Label}" />
+                                    <TextBlock Text="→" Margin="6,0,8,0" VerticalAlignment="Center" Foreground="{StaticResource Muted}" />
+                                    <ComboBox ItemsSource="{Binding Options}" SelectedItem="{Binding Target, Mode=TwoWay}" DisplayMemberPath="Label"
+                                              AutomationProperties.Name="{Binding Label}" MinWidth="280" HorizontalAlignment="Left" />
+                                </DockPanel>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </ScrollViewer>
+            </StackPanel>
+        </Border>
 
         <WrapPanel DockPanel.Dock="Bottom" Margin="0,10,0,0">
             <Button x:Name="SelectAllButton" Click="OnSelectAll" IsEnabled="False"

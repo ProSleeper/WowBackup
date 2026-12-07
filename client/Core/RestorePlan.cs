@@ -77,6 +77,7 @@ namespace WowBackup.Core
         private static string Rel(string[] seg) => string.Join("\\", seg);
 
         public static string AddOnRel(string folder) => @"Interface\AddOns\" + folder;
+        public static string AccountRel(string account) => @"WTF\Account\" + account;
         public static string CharacterRel(string account, string realm, string character) => $@"WTF\Account\{account}\{realm}\{character}";
     }
 
@@ -139,27 +140,28 @@ namespace WowBackup.Core
         }
 
         /// <summary>
-        /// items: new에 풀려 있는 항목(_forever_ 기준 상대 경로) → 제자리로 교체.
+        /// items: (백업 안 경로 = new에 풀린 경로, 이 PC에 넣을 경로) 쌍. 둘 다 _forever_ 기준 상대 경로이고,
+        /// 8단계 계정·캐릭터 연결을 하면 둘이 다르다. 넣을 경로는 서로 겹치면 안 된다(창에서 미리 확인).
         /// deletes: 지울 항목(백업에 없는 애드온) → old로 옮김.
         /// 돌려주는 값: (교체한 수, 지운 수). 실패하면 되돌리고 예외를 다시 던진다.
         /// </summary>
-        public static (int replaced, int deleted) Apply(string forever, IEnumerable<string> items, IEnumerable<string> deletes)
+        public static (int replaced, int deleted) Apply(string forever, IEnumerable<KeyValuePair<string, string>> items, IEnumerable<string> deletes)
         {
             string newRoot = NewDir(forever), oldRoot = OldDir(forever);
-            var done = new List<(string rel, bool hadOld, bool placed)>();
+            var done = new List<(string srcRel, string dstRel, bool hadOld, bool placed)>();
             int replaced = 0, deleted = 0;
             try
             {
-                foreach (string rel in items)
+                foreach (var item in items)
                 {
-                    string src = Path.Combine(newRoot, rel);
+                    string src = Path.Combine(newRoot, item.Key);
                     if (!Exists(src)) continue;
-                    string dst = Path.Combine(forever, rel);
+                    string dst = Path.Combine(forever, item.Value);
                     bool hadOld = Exists(dst);
-                    if (hadOld) MoveTo(dst, Path.Combine(oldRoot, rel));
-                    done.Add((rel, hadOld, false));
+                    if (hadOld) MoveTo(dst, Path.Combine(oldRoot, item.Value));
+                    done.Add((item.Key, item.Value, hadOld, false));
                     MoveTo(src, dst);
-                    done[done.Count - 1] = (rel, hadOld, true);
+                    done[done.Count - 1] = (item.Key, item.Value, hadOld, true);
                     replaced++;
                 }
                 foreach (string rel in deletes)
@@ -167,7 +169,7 @@ namespace WowBackup.Core
                     string dst = Path.Combine(forever, rel);
                     if (!Exists(dst)) continue;
                     MoveTo(dst, Path.Combine(oldRoot, rel));
-                    done.Add((rel, true, false));
+                    done.Add((rel, rel, true, false));
                     deleted++;
                 }
                 return (replaced, deleted);
@@ -177,12 +179,12 @@ namespace WowBackup.Core
                 bool allBack = true;
                 for (int i = done.Count - 1; i >= 0; i--)
                 {
-                    var (rel, hadOld, placed) = done[i];
-                    string dst = Path.Combine(forever, rel);
+                    var (srcRel, dstRel, hadOld, placed) = done[i];
+                    string dst = Path.Combine(forever, dstRel);
                     try
                     {
-                        if (placed && Exists(dst)) MoveTo(dst, Path.Combine(newRoot, rel));
-                        if (hadOld) MoveTo(Path.Combine(oldRoot, rel), dst);
+                        if (placed && Exists(dst)) MoveTo(dst, Path.Combine(newRoot, srcRel));
+                        if (hadOld) MoveTo(Path.Combine(oldRoot, dstRel), dst);
                     }
                     catch { allBack = false; /* 되돌리지 못한 것은 old에 남는다 → Prepare가 다음 복원을 막고 경로를 알려 준다 */ }
                 }
