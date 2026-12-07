@@ -13,14 +13,17 @@ GitHub: https://github.com/ProSleeper/WowBackup (공개)
 
 ## 확정된 결정 (바꾸기 전에 사용자에게 확인)
 
-- **1차 범위**: WoW 폴더 등록 + 수동 백업/복원만 (진행: 1~8단계 완료, 다음 9단계 맥 서버 구성(Caddy + rest-server)). 애드온 업데이트 알림, Wow.exe 종료 시 자동 백업은 **차후**.
+- **1차 범위**: WoW 폴더 등록 + 수동 백업/복원만 (진행: 1~9단계 완료 — 9단계 맥 서버는 도구만 완성, 맥 실제 설치·확인은 사용자가 `server/wbserver.sh`로. 다음 10단계 배포 정리). 애드온 업데이트 알림, Wow.exe 종료 시 자동 백업은 **차후**.
 - **클라이언트**: 윈도우 전용(폰 없음). PC방 등 어디서든 설치 없이 실행하는 **exe 하나**.
   C# **.NET Framework 4.8** WPF (윈도우 10/11 기본 탑재 → 실행 환경을 넣지 않음). .NET SDK 쓰지 않음.
 - **백업 엔진**: restic. 압축한 restic.exe를 exe 리소스로 넣고, 실행 시 `%TEMP%\WowBackup\restic-<해시12자>.exe`로 풀어 SHA256 확인.
 - **서버**: 사용자의 MacBook Air M1. Caddy가 ① exe 다운로드 페이지(`/download`) ② rest-server 앞 HTTPS 입구(`/backup`) 둘 다 담당.
   rest-server는 맥 내부에만 열고 외부엔 Caddy(443)만. DDNS + 80/443 포트포워딩은 사용자가 직접. 저장은 맥 내장 SSD.
   rest-server는 `--private-repos`로 실행 (저장소 경로 = `/<사용자 이름>/`).
+  맥 설치·관리는 `server/wbserver.sh` 하나 (install/account/publish/status/restart/lid-awake/uninstall), launchd 데몬은 설치한 사용자 권한으로.
+  Caddy 2.11.9 · rest-server 0.15.0 고정, 설정 틀 `server/Caddyfile.template`은 맥과 윈도우 시험(`tools\dev-proxy.ps1`)이 같이 씀.
 - **개발 중 서버**: `tools\dev-server.ps1`로 같은 윈도우 PC에서 rest-server를 띄워 테스트(http://localhost:8000), 나중에 주소만 교체.
+  Caddy 앞단까지는 `tools\dev-proxy.ps1`(http://localhost:8443/backup).
 - **대상**: `_forever_`만. 백업 범위 AddOns + WTF 전체(`Config.wtf` 포함, `Cache` 제외).
 - **복원**: 고른 애드온 폴더는 통째로 교체, 백업에 없는 애드온은 그대로 둠(삭제는 옵션). 복원 직전 현재 상태 자동 백업. 게임 실행 중이면 막기.
   캐릭터 폴더도 통째로 교체, 공용·계정 공용 설정은 항목별 교체.

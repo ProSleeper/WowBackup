@@ -1,0 +1,35 @@
+# WowBackup 서버의 Caddy 설정 틀.
+# wbserver.sh(맥)와 tools\dev-proxy.ps1(윈도우 시험용)이 __SITE__ 같은 자리를 채워 실제 Caddyfile을 만든다. 직접 고치지 말 것.
+#
+#   https://<도메인>/backup/<사용자>/...  →  rest-server (127.0.0.1, 밖에서는 직접 못 들어옴)
+#   https://<도메인>/download/            →  WowBackup.exe 받는 페이지
+#   그 밖의 주소                           →  /download/ 로 보냄
+{
+	__GLOBAL__
+	admin off
+}
+
+__SITE__ {
+	log {
+		output file __ROOT__/logs/access.log {
+			roll_size 10mb
+			roll_keep 5
+		}
+	}
+
+	# 백업 저장소: 앞의 /backup 을 떼고 rest-server로 넘긴다. 업로드 크기 제한 없음(Caddy 기본).
+	handle_path /backup/* {
+		reverse_proxy 127.0.0.1:__REST_PORT__
+	}
+
+	# exe 받기
+	redir /download /download/ 308
+	handle /download/* {
+		root * __ROOT__/www
+		file_server
+	}
+
+	handle {
+		redir * /download/ 302
+	}
+}

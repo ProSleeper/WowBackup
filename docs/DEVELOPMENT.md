@@ -22,11 +22,15 @@ wow-backup/
       GameGuard.cs        WoW 실행 중인지 확인 (이름이 Wow로 시작, 실행 파일이 _forever_ 안)
       ResticBundle.cs     내장 restic 풀기·해시 확인
     Resources/            fetch-restic.ps1이 만드는 restic.exe.gz / .sha256 / .version (git 제외)
-  server/                 맥 서버 설정 (9단계에서 작성)
+  server/                 맥 서버 (9단계) — 사용법은 server/README.md
+    wbserver.sh           install / account / publish / status / restart / lid-awake / uninstall (macOS bash 3.2)
+    Caddyfile.template    Caddy 설정 틀: /backup/* → rest-server, /download/ → exe 페이지, 그 밖은 /download/로
+    download.html.template  받기 페이지 틀 (크기·SHA-256·날짜)
   tools/
     fetch-restic.ps1      restic 공식 릴리스 받기 → SHA256SUMS로 확인 → gzip
     build.ps1             빌드 → dist\WowBackup.exe
     dev-server.ps1        개발용 rest-server (윈도우판 받기·확인 → tools\.dev, --private-repos)
+    dev-proxy.ps1         개발용 Caddy (같은 Caddyfile 틀로 http://localhost:8443, dist exe를 /download/에)
   docs/
 ```
 
@@ -154,12 +158,36 @@ master = PBKDF2-HMAC-SHA256(비밀번호, salt = "wow-backup/v1/" + 소문자 �
 - 한계(창에 안내): 계정 공용 SavedVariables 안에 "캐릭터 - 서버" 이름으로 저장된 애드온 프로필은 다른 캐릭터로 넣어도 이름이 바뀌지 않음
   (파일 내용을 고치지 않는다). 캐릭터 폴더 안 파일(매크로·단축키·캐릭터별 SavedVariables)은 이름을 담지 않아 그대로 쓸 수 있다.
 
+## 맥 서버 (9단계)
+
+사용자용 설명은 [server/README.md](../server/README.md). 여기는 만든 방식과 이유.
+
+- 버전 고정: Caddy **2.11.9**, rest-server **0.15.0** (`wbserver.sh` 맨 위, `tools\dev-proxy.ps1`·`dev-server.ps1`의 `$Version`).
+  공식 GitHub 릴리스에서 받고 rest-server는 `SHA256SUMS`, Caddy는 `caddy_<버전>_checksums.txt`(**SHA-512**)로 확인.
+  파일 이름: `rest-server_<v>_darwin_arm64.tar.gz`, `caddy_<v>_mac_arm64.tar.gz` (Intel 맥이면 amd64로 자동).
+- 설치 위치 `~/wowbackup-server/` (`WB_ROOT`로 변경 가능, 공백 불가): `bin/`, `data/`(700, `.htpasswd` 600), `www/download/`, `logs/`,
+  `Caddyfile`, `server.conf`(DOMAIN, EMAIL — 다른 명령이 읽음).
+- 자동 시작: `/Library/LaunchDaemons/com.wowbackup.{rest-server,caddy}.plist`, **`UserName` = 설치한 사용자**
+  (root로 돌리지 않음, 로그인 없이 부팅 때 실행, `KeepAlive`). macOS Mojave 이후는 일반 사용자도 80/443을 열 수 있어서 가능.
+  `HOME`을 넣어 Caddy 인증서가 `~/Library/Application Support/Caddy`에 저장되게 함.
+- rest-server: `--path data --listen 127.0.0.1:8000 --private-repos --htpasswd-file data/.htpasswd` — 밖에서 직접 못 들어옴.
+  `account` 명령은 `.htpasswd`에서 같은 사용자 줄을 바꾸고 rest-server를 `kickstart -k`로 다시 시작.
+- Caddy: `handle_path /backup/*`가 앞의 `/backup`을 떼서 넘긴다 → 앱 서버 주소는 `https://<도메인>/backup`,
+  restic 저장소 주소는 `rest:https://<도메인>/backup/<사용자>/`, 앱의 HTTP 확인은 `HEAD .../backup/<사용자>/config`.
+  `admin off`(설정 바꾸면 restart), access 로그 10MB×5. 업로드 크기 제한 없음(Caddy 기본).
+- 틀 채우기: `wbserver.sh`의 `fill`(bash 문자열 치환)과 `dev-proxy.ps1`의 `Fill-Template`이 **같은 틀 파일**을 쓴다
+  → 윈도우에서 시험한 라우팅이 맥과 같다.
+- 잠자기: `pmset -c sleep 0 disksleep 0 displaysleep 10`(전원 연결 시). 뚜껑 닫기는 `lid-awake on` = `pmset -a disablesleep 1`.
+- 방화벽이 켜져 있으면 `socketfilterfw --add/--unblockapp`으로 caddy 허용.
+- `.gitattributes`로 `*.sh`, `*.template`은 LF 고정 (윈도우에서 커밋해도 맥에서 깨지지 않게), `wbserver.sh`는 실행 권한(100755)으로 커밋.
+
 ## 개발용 서버 쓰는 법
 
 1. `.\tools\build.ps1` 후 `dist\WowBackup.exe` 실행 → 서버 주소 `http://localhost:8000`, 사용자 이름·비밀번호 입력
 2. [서버 계정 줄 복사] → `.\tools\dev-server.ps1 -HtpasswdLine '<복사한 줄>'` (다음부터는 인수 없이)
 3. 앱에서 [연결 확인] → "저장소가 아직 없습니다" → [저장소 만들기] → [연결 확인] "연결됨"
 - 데이터는 `tools\.dev\data\<사용자>\` (git 제외). 처음부터 다시 하려면 이 폴더를 지운다.
+- 맥과 같은 Caddy 앞단까지 시험: `.\tools\dev-proxy.ps1`도 띄우고 서버 주소를 `http://localhost:8443/backup`으로.
 
 ## 작업 순서와 진행 상황
 
@@ -173,8 +201,8 @@ master = PBKDF2-HMAC-SHA256(비밀번호, salt = "wow-backup/v1/" + 소문자 �
 | 6 | 스냅샷 목록·삭제·보관 정책 (최근 30개 + 메모 붙은 것 유지) | ✅ 완료 (2026-12-04) |
 | 7 | 복원 (전체/WTF만/애드온별/캐릭터별, 복원 전 자동 백업) | ✅ 완료 (2026-12-07) |
 | 8 | 다른 PC로 복원 (계정·캐릭터 이름 연결) | ✅ 완료 (2026-12-07) |
-| 9 | 서버 구성 (맥: Caddy + rest-server, launchd, 잠자기 방지) | **다음** |
-| 10 | 배포 정리 | |
+| 9 | 서버 구성 (맥: Caddy + rest-server, launchd, 잠자기 방지) | ✅ 도구 완료 (2026-12-07) · **맥에 실제 설치는 사용자가** |
+| 10 | 배포 정리 | **다음** |
 | 차후 | 애드온 업데이트 알림, 종료 시 자동 백업 | |
 
 ## 확인한 것
@@ -235,10 +263,19 @@ UI는 UI Automation 스크립트로 버튼 누르기·값 넣기·문구 읽기,
 - 이 PC 계정이 둘(OTHERACC, ALT) → 기본은 "계정 TESTACC (새로 만듦)", ALT로 바꾸면 캐릭터 선택지가 ALT의 캐릭터로 바뀜 → `AltChar`로 복원됨
 - 테스트 팁: 백업이 많아지면 목록 아래쪽 행은 화면에 안 만들어져(UI 가상화) 못 찾는다 → 스크롤하며 찾기(`SelectBase`)
 
+9단계 (이 PC: rest-server + `dev-proxy.ps1`의 Caddy 2.11.9, 맥과 같은 Caddyfile 틀) — 스크립트 `uitest9.ps1`
+- Caddy·rest-server 최신 릴리스·파일 이름·체크섬 형식을 GitHub API로 확인, Caddy 윈도우판 SHA-512 확인 통과
+- 주소별 응답: `/backup/tester/config` 로그인 200 · 로그인 없이 401 · 남의 저장소 `/backup/other/` 401 · `/backup/.htpasswd` 401,
+  `/download` 308→`/download/`, `/download/` 200, `/` 302→`/download/`
+- 받은 exe의 SHA-256이 페이지 표시·dist와 같음
+- 앱 서버 주소 `http://localhost:8443/backup`: 틀린 비밀번호 "서버 로그인 실패" → 연결 확인·목록 → 백업(+자동 정리 13개) → 복원 전 백업 + 복원 완료
+- `wbserver.sh`: `bash -n` 문법 통과, `fill`을 떼어 두 틀에 돌려 결과 확인 (나머지는 macOS 전용 명령이라 여기서 실행 못 함)
+
 ## 확인 못 한 것
 
 - 실제 WoW 설치 PC에서 자동 찾기(레지스트리·흔한 위치), PC방 PC 실행
-- 실제 맥 서버·HTTPS(Caddy) 연결 (9단계)
+- **맥에서 `wbserver.sh install` 실제 실행** (launchd 등록·pmset·방화벽·Let's Encrypt 인증서 발급), 실제 HTTPS로 앱 연결,
+  공유기 포트포워딩·DDNS, 정전·재부팅 뒤 자동 시작 — 맥이 이 PC에 없어 시험 못 함. 처음 설치 때 `status` 결과를 보고 고칠 것
 - 백업이 수백 개·용량이 큰 저장소에서 목록·prune 속도 (`--no-cache`라 느릴 수 있음)
 - 실제 WoW의 큰 WTF(파일 수천 개)에서 복원 창 내용 읽기(`ls --recursive`) 속도, 영어 화면의 복원 창 모양
 - 복원 창 체크 상자·복원 위치 선택 상자를 마우스로 누르는 흐름 (테스트는 UI Automation으로 켬)

@@ -5,7 +5,7 @@ WoW Forever의 애드온(`Interface\AddOns`)과 설정(`WTF`)을 내 서버에 �
 
 *Back up your WoW Forever add-ons and WTF settings to your own server and restore them on any Windows PC. Single portable exe, powered by restic and rest-server.*
 
-> 개발 중입니다. 현재: WoW 폴더 등록, 백업 대상 보기, 서버 연결·저장소 만들기, 수동 백업(진행률·취소), 백업 목록·삭제·자동 정리(최근 30개 + 메모 붙은 것 유지), 복원(애드온별·캐릭터별·전체, 복원 전 자동 백업, 다른 PC의 다른 계정·캐릭터로)까지 동작. 다음은 맥 서버 구성.
+> 개발 중입니다. 현재: WoW 폴더 등록, 백업 대상 보기, 서버 연결·저장소 만들기, 수동 백업(진행률·취소), 백업 목록·삭제·자동 정리(최근 30개 + 메모 붙은 것 유지), 복원(애드온별·캐릭터별·전체, 복원 전 자동 백업, 다른 PC의 다른 계정·캐릭터로)까지 동작. 맥 서버 설치 도구(`server/wbserver.sh`, 사용법 [server/README.md](server/README.md)) 준비됨.
 
 ## 구조
 
