@@ -55,7 +55,7 @@ if (Test-Path $dist) {
     $dst = Join-Path $root 'www\download\WowBackup.exe'
     Copy-Item $dist $dst -Force
     Fill-Template (Join-Path $repo 'server\download.html.template') (Join-Path $root 'www\download\index.html') @{
-        HOST = "localhost:$Port"; SIZE = ('{0:0.0} MB' -f ((Get-Item $dst).Length / 1MB))
+        HOST = "localhost:$Port"; SIZE = ('{0:0.0} MB' -f ((Get-Item $dst).Length / 1MB)); VERSION = (Get-Item $dst).VersionInfo.ProductVersion
         SHA256 = (Get-FileHash $dst -Algorithm SHA256).Hash.ToLowerInvariant(); DATE = (Get-Date -Format 'yyyy-MM-dd HH:mm')
     }
 }

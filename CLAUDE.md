@@ -13,7 +13,7 @@ GitHub: https://github.com/ProSleeper/WowBackup (공개)
 
 ## 확정된 결정 (바꾸기 전에 사용자에게 확인)
 
-- **1차 범위**: WoW 폴더 등록 + 수동 백업/복원만 (진행: 1~9단계 완료 — 9단계 맥 서버는 도구만 완성, 맥 실제 설치·확인은 사용자가 `server/wbserver.sh`로. 다음 10단계 배포 정리). 애드온 업데이트 알림, Wow.exe 종료 시 자동 백업은 **차후**.
+- **1차 범위**: WoW 폴더 등록 + 수동 백업/복원만 (진행: 1~10단계 완료, **1.0.0** — 9단계 맥 서버는 도구만 완성, 맥 실제 설치·확인은 사용자가 `server/wbserver.sh`로). 애드온 업데이트 알림, Wow.exe 종료 시 자동 백업은 **차후**.
 - **클라이언트**: 윈도우 전용(폰 없음). PC방 등 어디서든 설치 없이 실행하는 **exe 하나**.
   C# **.NET Framework 4.8** WPF (윈도우 10/11 기본 탑재 → 실행 환경을 넣지 않음). .NET SDK 쓰지 않음.
 - **백업 엔진**: restic. 압축한 restic.exe를 exe 리소스로 넣고, 실행 시 `%TEMP%\WowBackup\restic-<해시12자>.exe`로 풀어 SHA256 확인.
@@ -40,6 +40,9 @@ GitHub: https://github.com/ProSleeper/WowBackup (공개)
 ```powershell
 .\tools\build.ps1        # restic 받기(처음 한 번) + MSBuild → dist\WowBackup.exe
 .\tools\dev-server.ps1   # 개발용 rest-server (처음엔 -HtpasswdLine '<앱의 서버 계정 줄>')
+.\tools\release.ps1 -Tag # 배포: 버전 확인·빌드·sha256·git 태그 → 맥에서 ./wbserver.sh publish
 ```
+
+버전은 `client\Properties\AssemblyInfo.cs` 한 곳에서만 바꾼다 (배포 순서는 DEVELOPMENT.md "배포").
 
 필요한 것: Visual Studio Build Tools 2019 이상(MSBuild). 자세한 구조·진행 상황은 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).

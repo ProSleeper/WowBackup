@@ -8,8 +8,10 @@ wow-backup/
     WowBackup.csproj      레거시 형식 csproj (MSBuild로 빌드, .NET SDK 불필요)
     App.xaml(.cs)         시작점, 처리 안 된 오류 메시지, 모든 창이 같이 쓰는 색·카드·버튼 스타일
     MainWindow.xaml(.cs)  메인 화면 (카드: WoW 폴더 / 백업 대상 / 저장소 연결 / 백업 / 백업 목록·[복원...])
+    AboutWindow.cs        정보 창 (코드로 만든 창): 버전·restic 버전·설정 파일 위치·소스 주소·제3자 고지(THIRD-PARTY-NOTICES.md 내장)
     RestoreWindow.xaml(.cs) 복원 창: 애드온·WTF 체크 트리, 복원 위치(계정·캐릭터 연결), 복원 전 자동 백업 → 받기 → 교체, 진행률·취소
     Core/
+      DownloadOrigin.cs   exe의 Zone.Identifier(HostUrl)로 서버 주소 짐작 (https://도메인/download/x.exe → https://도메인/backup)
       AppSettings.cs      설정 (exe 옆 WowBackup.settings.json, 못 쓰면 %APPDATA%\WowBackup)
       Loc.cs              한글/영어 문구 사전. XAML은 {Binding [키], Source={x:Static c:Loc.Current}}
       WowLocator.cs       _forever_ 폴더 찾기(레지스트리·흔한 위치)·바로잡기·상태 확인
@@ -21,14 +23,17 @@ wow-backup/
       RestorePlan.cs      스냅샷 내용 정리(애드온/WTF 공용/계정 공용/서버→캐릭터), 복원 항목 교체·되돌리기(RestoreApplier)
       GameGuard.cs        WoW 실행 중인지 확인 (이름이 Wow로 시작, 실행 파일이 _forever_ 안)
       ResticBundle.cs     내장 restic 풀기·해시 확인
-    Resources/            fetch-restic.ps1이 만드는 restic.exe.gz / .sha256 / .version (git 제외)
+    Properties/AssemblyInfo.cs  **버전은 여기 한 곳** (AssemblyVersion·FileVersion = x.y.z.0, InformationalVersion = x.y.z)
+    Resources/            app.ico(커밋됨, tools\make-icon.ps1로 그림), fetch-restic.ps1이 만드는 restic.exe.gz / .sha256 / .version (git 제외)
   server/                 맥 서버 (9단계) — 사용법은 server/README.md
     wbserver.sh           install / account / publish / status / restart / lid-awake / uninstall (macOS bash 3.2)
     Caddyfile.template    Caddy 설정 틀: /backup/* → rest-server, /download/ → exe 페이지, 그 밖은 /download/로
-    download.html.template  받기 페이지 틀 (크기·SHA-256·날짜)
+    download.html.template  받기 페이지 틀 (버전·크기·SHA-256·날짜, SmartScreen 안내)
   tools/
     fetch-restic.ps1      restic 공식 릴리스 받기 → SHA256SUMS로 확인 → gzip
     build.ps1             빌드 → dist\WowBackup.exe
+    release.ps1           배포용: 버전 확인 → 빌드 → exe 버전 대조 → dist\WowBackup.exe.sha256, -Tag면 git 태그 v<버전> 푸시
+    make-icon.ps1         앱 아이콘 그리기 (System.Drawing, PNG 항목 9개 크기 ICO) — 모양 바꿀 때만
     dev-server.ps1        개발용 rest-server (윈도우판 받기·확인 → tools\.dev, --private-repos)
     dev-proxy.ps1         개발용 Caddy (같은 Caddyfile 틀로 http://localhost:8443, dist exe를 /download/에)
   docs/
@@ -47,7 +52,7 @@ wow-backup/
 
 ## 결과물
 
-- `dist\WowBackup.exe` 약 13.3MB (앱 + gzip restic). 그 외 파일 없음.
+- `dist\WowBackup.exe` 약 13.5MB (앱 + gzip restic + 아이콘). 그 외 파일 없음. `release.ps1`은 옆에 `WowBackup.exe.sha256`도 만듦.
 - 실행 시 restic이 `%TEMP%\WowBackup\restic-2683eb2b061f.exe`(38.1MB)로 풀림. 해시가 맞으면 다음 실행 때 재사용.
 
 ## 비밀번호 계산 방식 (v1, 바꾸면 기존 저장소를 못 엶)
@@ -181,6 +186,25 @@ master = PBKDF2-HMAC-SHA256(비밀번호, salt = "wow-backup/v1/" + 소문자 �
 - 방화벽이 켜져 있으면 `socketfilterfw --add/--unblockapp`으로 caddy 허용.
 - `.gitattributes`로 `*.sh`, `*.template`은 LF 고정 (윈도우에서 커밋해도 맥에서 깨지지 않게), `wbserver.sh`는 실행 권한(100755)으로 커밋.
 
+## 배포 (10단계)
+
+새 버전 내는 순서:
+1. `client\Properties\AssemblyInfo.cs`의 세 버전을 올림 (예: 1.0.1 → `1.0.1.0`, `1.0.1.0`, `1.0.1`). 커밋·푸시.
+2. `.\tools\release.ps1 -Tag` → 빌드, exe의 ProductVersion이 맞는지 확인, `dist\WowBackup.exe.sha256`, git 태그 `v1.0.1` 푸시.
+   (커밋 안 된 변경이 있거나 같은 태그가 있으면 거부)
+3. exe를 맥으로 옮겨 `./wbserver.sh publish ~/Downloads/WowBackup.exe` → 받기 페이지에 버전·크기·SHA-256·날짜.
+
+- 받기 페이지의 버전: `publish`가 exe 버전 리소스의 `ProductVersion`(UTF-16)을 perl로 읽음 (macOS 기본 perl). 못 읽으면 `?`.
+- GitHub 릴리스(파일 첨부)는 안 씀 — `gh`가 없고 배포 경로는 맥 `/download/` 하나. 태그만 남김.
+- 서명 안 한 exe라 처음 실행 때 SmartScreen "Windows의 PC 보호" → [추가 정보] → [실행]. 받기 페이지에 안내.
+- **서버 주소 자동 채우기**: 설정에 주소가 비어 있을 때만, exe의 `:Zone.Identifier` 스트림 `HostUrl`이
+  `http(s)://호스트[:포트][/앞경로]/download/<파일>.exe`면 `.../backup`을 칸에 넣음. `/download/` 뒤에 `/`가 더 있으면(GitHub 릴리스 등) 무시.
+  .NET Framework 파일 API는 `파일:스트림` 경로를 거부할 수 있어 `CreateFileW`로 직접 엶. 저장은 다른 설정처럼 연결 확인·언어 변경 때.
+- **정보 창**: 상태 줄 오른쪽 [정보]. restic BSD 라이선스는 바이너리 배포 때 고지를 함께 줘야 해서 `THIRD-PARTY-NOTICES.md`를 exe에 넣어 보여 줌.
+  - XAML `Run.Text`는 기본 양방향 바인딩이라 `Loc` 인덱서(읽기 전용)에 묶으면 시작 시 예외 → `Mode=OneWay` 필수.
+  - Hyperlink의 UI Automation Invoke는 동기라 클릭 처리 안에서 `ShowDialog`하면 자동화 시험이 멈춤 → `Dispatcher.BeginInvoke`로 연다.
+- 아이콘: `ApplicationIcon`(exe·작업 표시줄) + `Resource`(정보 창 그림). 창 제목줄은 WPF가 exe 아이콘을 씀.
+
 ## 개발용 서버 쓰는 법
 
 1. `.\tools\build.ps1` 후 `dist\WowBackup.exe` 실행 → 서버 주소 `http://localhost:8000`, 사용자 이름·비밀번호 입력
@@ -202,7 +226,7 @@ master = PBKDF2-HMAC-SHA256(비밀번호, salt = "wow-backup/v1/" + 소문자 �
 | 7 | 복원 (전체/WTF만/애드온별/캐릭터별, 복원 전 자동 백업) | ✅ 완료 (2026-12-07) |
 | 8 | 다른 PC로 복원 (계정·캐릭터 이름 연결) | ✅ 완료 (2026-12-07) |
 | 9 | 서버 구성 (맥: Caddy + rest-server, launchd, 잠자기 방지) | ✅ 도구 완료 (2026-12-07) · **맥에 실제 설치는 사용자가** |
-| 10 | 배포 정리 | **다음** |
+| 10 | 배포 정리 (버전 1.0.0, 아이콘, 정보·라이선스 창, 서버 주소 자동 채우기, release.ps1, 받기 페이지 버전·SmartScreen 안내, 사용 설명서) | ✅ 완료 (2026-12-07) |
 | 차후 | 애드온 업데이트 알림, 종료 시 자동 백업 | |
 
 ## 확인한 것
@@ -271,6 +295,17 @@ UI는 UI Automation 스크립트로 버튼 누르기·값 넣기·문구 읽기,
 - 앱 서버 주소 `http://localhost:8443/backup`: 틀린 비밀번호 "서버 로그인 실패" → 연결 확인·목록 → 백업(+자동 정리 13개) → 복원 전 백업 + 복원 완료
 - `wbserver.sh`: `bash -n` 문법 통과, `fill`을 떼어 두 틀에 돌려 결과 확인 (나머지는 macOS 전용 명령이라 여기서 실행 못 함)
 
+10단계 (dist exe를 복사해 Zone.Identifier를 직접 붙여 실행) — 스크립트 `uitest10.ps1`
+- `HostUrl=https://mywow.example.net/download/WowBackup.exe` → 서버 주소 칸 `https://mywow.example.net/backup`
+- `https://home.example.org:8443/wow/download/WowBackup.exe` → `https://home.example.org:8443/wow/backup`
+- GitHub 릴리스 주소(`/releases/download/v1.0.0/WowBackup.exe`) → 빈칸 (처음엔 잘못 채워서 고침), 스트림 없음 → 빈칸,
+  설정에 주소가 이미 있음 → 그대로
+- 상태 줄 "버전 1.0.0 · 정보", [정보] → 버전 1.0.0 · restic 0.20.0, 소스 주소, 설정 파일 경로, restic BSD 고지 전문. 영어로 바꾸면 "About"
+- 제목줄·정보 창에 새 아이콘. `release.ps1`(태그 없이): 버전 대조 통과, `.sha256` 생성
+- `publish`의 버전 읽기(perl 정규식)를 dist exe에 돌려 `1.0.0`, 받기 페이지 틀의 빈칸(`__X__`) 모두 채워짐
+- 테스트 주의: Zone.Identifier(ZoneId=3)가 붙은 exe를 `Start-Process`(셸)로 띄우면 "보안 경고" 창이 뜬다 →
+  `ProcessStartInfo.UseShellExecute = $false`로 직접 실행
+
 ## 확인 못 한 것
 
 - 실제 WoW 설치 PC에서 자동 찾기(레지스트리·흔한 위치), PC방 PC 실행
@@ -280,4 +315,6 @@ UI는 UI Automation 스크립트로 버튼 누르기·값 넣기·문구 읽기,
 - 실제 WoW의 큰 WTF(파일 수천 개)에서 복원 창 내용 읽기(`ls --recursive`) 속도, 영어 화면의 복원 창 모양
 - 복원 창 체크 상자·복원 위치 선택 상자를 마우스로 누르는 흐름 (테스트는 UI Automation으로 켬)
 - 실제 다른 PC(다른 계정 폴더 이름)에서 복원한 설정으로 게임이 정상적으로 뜨는지
+- 실제 브라우저(Edge·Chrome)로 맥 `/download/`에서 받은 exe의 Zone.Identifier에 HostUrl이 들어가는지 (브라우저·설정에 따라 없을 수 있음 → 그땐 손으로 입력)
+- SmartScreen 경고 문구·흐름 (받은 exe를 실제로 실행할 때), 맥 `publish`의 perl 버전 읽기 (윈도우 Git Bash perl로만 확인)
 - 폴더 선택 창에서 실제로 폴더를 고르는 흐름 (창이 열리는 것과 경로 바로잡기 로직은 따로 확인)

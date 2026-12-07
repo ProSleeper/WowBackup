@@ -208,12 +208,15 @@ cmd_publish() {
 	[ -f "$exe" ] || die "exe 파일을 찾지 못했습니다: $exe"
 	local dst="$ROOT/www/download/WowBackup.exe"
 	install -m 644 "$exe" "$dst"
-	local sha size
+	local sha size ver
 	sha="$(shasum -a 256 "$dst" | awk '{ print $1 }')"
 	size="$(awk -v b="$(stat -f %z "$dst")" 'BEGIN { printf "%.1f MB", b / 1048576 }')"
+	# exe 버전 리소스의 ProductVersion(UTF-16) = AssemblyInformationalVersion
+	ver="$(perl -0777 -ne 'if (/P\0r\0o\0d\0u\0c\0t\0V\0e\0r\0s\0i\0o\0n\0(?:\0\0)+((?:[0-9A-Za-z.+-]\0)+)\0\0/) { ($v = $1) =~ tr/\0//d; print $v }' "$dst" 2>/dev/null || true)"
+	[ -n "$ver" ] || ver="?"
 	fill "$HERE/download.html.template" "$ROOT/www/download/index.html" \
-		"HOST=$DOMAIN" "SIZE=$size" "SHA256=$sha" "DATE=$(date '+%Y-%m-%d %H:%M')"
-	say "올렸습니다: https://$DOMAIN/download/  ($size, SHA-256 $sha)"
+		"HOST=$DOMAIN" "SIZE=$size" "SHA256=$sha" "VERSION=$ver" "DATE=$(date '+%Y-%m-%d %H:%M')"
+	say "올렸습니다: https://$DOMAIN/download/  (버전 $ver, $size, SHA-256 $sha)"
 }
 
 cmd_status() {

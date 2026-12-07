@@ -16,6 +16,7 @@
     <LangVersion>latest</LangVersion>
     <ProjectTypeGuids>{60dc8134-eba5-43b8-bcc9-bb4bc16c2548};{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}</ProjectTypeGuids>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Resources\app.ico</ApplicationIcon>
     <OutputPath>bin\$(Configuration)\</OutputPath>
     <Prefer32Bit>false</Prefer32Bit>
     <Deterministic>true</Deterministic>
@@ -69,7 +70,9 @@
     <Compile Include="RestoreWindow.xaml.cs">
       <DependentUpon>RestoreWindow.xaml</DependentUpon>
     </Compile>
+    <Compile Include="AboutWindow.cs" />
     <Compile Include="Core\AppSettings.cs" />
+    <Compile Include="Core\DownloadOrigin.cs" />
     <Compile Include="Core\BackupTargets.cs" />
     <Compile Include="Core\Credentials.cs" />
     <Compile Include="Core\ResticRepo.cs" />
@@ -94,6 +97,14 @@
     <EmbeddedResource Include="Resources\restic.version">
       <LogicalName>restic.version</LogicalName>
     </EmbeddedResource>
+    <!-- 정보 창에 보여 줄 제3자 고지 (restic BSD 라이선스: 바이너리 배포 시 고지 필요) -->
+    <EmbeddedResource Include="..\THIRD-PARTY-NOTICES.md">
+      <LogicalName>THIRD-PARTY-NOTICES.md</LogicalName>
+    </EmbeddedResource>
+  </ItemGroup>
+  <ItemGroup>
+    <!-- 창 제목줄 아이콘 (exe 아이콘은 ApplicationIcon) -->
+    <Resource Include="Resources\app.ico" />
   </ItemGroup>
 
   <Target Name="CheckResticResource" BeforeTargets="BeforeBuild">

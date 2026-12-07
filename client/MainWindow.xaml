@@ -13,6 +13,9 @@
         <!-- 상태 줄 -->
         <Border DockPanel.Dock="Bottom" Background="#ECEEF1" BorderBrush="#E1E4E8" BorderThickness="0,1,0,0" Padding="16,6">
             <DockPanel>
+                <TextBlock DockPanel.Dock="Right" Margin="12,0,0,0">
+                    <Hyperlink x:Name="AboutLink" Click="OnAbout"><Run Text="{Binding [About], Source={x:Static c:Loc.Current}, Mode=OneWay}" /></Hyperlink>
+                </TextBlock>
                 <TextBlock x:Name="VersionText" DockPanel.Dock="Right" Foreground="{StaticResource Muted}" />
                 <TextBlock x:Name="ResticStatusText" Foreground="{StaticResource Muted}" TextTrimming="CharacterEllipsis" />
             </DockPanel>

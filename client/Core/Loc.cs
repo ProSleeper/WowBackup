@@ -86,8 +86,8 @@ namespace WowBackup.Core
             ["RepoHelp"] = ("비밀번호 하나로 서버 로그인용과 백업 암호화용 값을 만들어 씁니다. 백업 암호화 값은 서버로 보내지 않습니다.",
                             "One password makes both the server login and the backup encryption key. The encryption key never goes to the server."),
             ["ServerUrl"] = ("서버 주소", "Server address"),
-            ["ServerUrlHint"] = ("예: https://내도메인/backup  (개발 중: http://localhost:8000)",
-                                 "e.g. https://your-domain/backup  (development: http://localhost:8000)"),
+            ["ServerUrlHint"] = ("예: https://내도메인/backup  (받기 페이지에 나온 주소. 그 페이지에서 받은 exe는 자동으로 채워짐)",
+                                 "e.g. https://your-domain/backup  (shown on the download page; filled in automatically for an exe downloaded there)"),
             ["User"] = ("사용자 이름", "User name"),
             ["Password"] = ("비밀번호", "Password"),
             ["SavePassword"] = ("이 PC에 비밀번호 저장 (PC방에서는 끄세요)", "Save password on this PC (turn off at internet cafés)"),
@@ -225,6 +225,12 @@ namespace WowBackup.Core
             ["ResticReady"] = ("restic {0} 준비됨", "restic {0} ready"),
             ["ResticFailed"] = ("restic 준비 실패: {0}", "restic failed to start: {0}"),
             ["AppVersion"] = ("버전 {0}", "Version {0}"),
+            ["About"] = ("정보", "About"),
+            ["AboutTitle"] = ("정보", "About"),
+            ["AboutVersion"] = ("버전 {0} · restic {1}", "Version {0} · restic {1}"),
+            ["AboutSource"] = ("소스 코드", "Source code"),
+            ["AboutSettingsFile"] = ("설정 파일: {0}", "Settings file: {0}"),
+            ["AboutNotices"] = ("제3자 소프트웨어 고지", "Third-party notices"),
             ["UnexpectedError"] = ("예상하지 못한 오류가 발생했습니다.\n\n{0}", "An unexpected error occurred.\n\n{0}"),
         };
     }

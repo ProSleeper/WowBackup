@@ -56,7 +56,9 @@ launchd에 등록(맥을 켜면 로그인하지 않아도 실행, 죽으면 다�
 ./wbserver.sh publish ~/Downloads/WowBackup.exe
 ```
 
-→ `https://<도메인>/download/`에서 받는다. 페이지에 크기·SHA-256·올린 날짜가 나온다.
+→ `https://<도메인>/download/`에서 받는다. 페이지에 버전·크기·SHA-256·올린 날짜가 나온다.
+exe는 윈도우에서 `.\tools\release.ps1`로 만든다 (`dist\WowBackup.exe`).
+이 페이지에서 받은 exe는 앱의 서버 주소 칸이 `https://<도메인>/backup`으로 자동으로 채워진다 (브라우저가 받은 주소를 파일에 기록해 둔 경우).
 
 ## 확인·관리
 

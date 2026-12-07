@@ -58,6 +58,10 @@ namespace WowBackup
                 if (normalized != null && normalized != _settings.WowPath) SetWowPath(normalized);
             }
 
+            // 서버 주소가 비어 있으면 이 exe를 받은 주소(https://도메인/download/...)로 채워 둔다 (저장은 연결 확인 때)
+            if (string.IsNullOrWhiteSpace(_settings.ServerUrl))
+                _settings.ServerUrl = DownloadOrigin.GuessServerUrl(Assembly.GetExecutingAssembly().Location);
+
             _loading = true;
             ServerUrlBox.Text = _settings.ServerUrl ?? "";
             UserBox.Text = _settings.User ?? "";
@@ -73,8 +77,7 @@ namespace WowBackup
 
         private void RefreshTexts()
         {
-            string ver = typeof(MainWindow).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "";
-            VersionText.Text = Loc.Current.F("AppVersion", ver);
+            VersionText.Text = Loc.Current.F("AppVersion", AboutWindow.AppVersion);
             ResticStatusText.Text = Loc.Current.F(_resticKey, _resticArg);
             RefreshWow();
             RenderTargets();
@@ -706,6 +709,12 @@ namespace WowBackup
         }
 
         // ================= 이벤트 =================
+
+        private void OnAbout(object sender, RoutedEventArgs e)
+        {
+            // 클릭 처리가 끝난 뒤에 연다 (Hyperlink의 자동화 Invoke가 모달 창이 닫힐 때까지 막히지 않게)
+            Dispatcher.BeginInvoke(new Action(() => new AboutWindow { Owner = this }.ShowDialog()));
+        }
 
         private void OnLanguageChanged(object sender, SelectionChangedEventArgs e)
         {
