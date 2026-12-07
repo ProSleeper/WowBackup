@@ -36,12 +36,14 @@ $sha = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant()
 
 if ($Tag) {
     Push-Location $root
+    # git은 진행 메시지를 stderr로 내는데, Windows PowerShell 5.1은 Stop일 때 그걸 오류로 끊는다 → 종료 코드로만 판단
+    $ErrorActionPreference = 'Continue'
     try {
-        git tag -a "v$version" -m "WowBackup $version"
+        git tag -a "v$version" -m "WowBackup $version" 2>&1 | ForEach-Object { "$_" }
         if ($LASTEXITCODE -ne 0) { throw "git tag 실패" }
-        git push origin "v$version"
+        git push origin "v$version" 2>&1 | ForEach-Object { "$_" }
         if ($LASTEXITCODE -ne 0) { throw "git push (태그) 실패" }
-    } finally { Pop-Location }
+    } finally { Pop-Location; $ErrorActionPreference = 'Stop' }
 }
 
 ""

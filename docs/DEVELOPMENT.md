@@ -195,6 +195,8 @@ master = PBKDF2-HMAC-SHA256(비밀번호, salt = "wow-backup/v1/" + 소문자 �
 3. exe를 맥으로 옮겨 `./wbserver.sh publish ~/Downloads/WowBackup.exe` → 받기 페이지에 버전·크기·SHA-256·날짜.
 
 - 받기 페이지의 버전: `publish`가 exe 버전 리소스의 `ProductVersion`(UTF-16)을 perl로 읽음 (macOS 기본 perl). 못 읽으면 `?`.
+- `release.ps1`의 git 호출은 `ErrorActionPreference=Continue` + 종료 코드로 판단 (5.1은 git의 stderr 진행 메시지를 오류로 끊음 — 처음 v1.0.0 때 태그는 올라갔는데 스크립트가 멈췄음).
+- 1.0.0: 태그 `v1.0.0` 푸시됨 (2026-12-07).
 - GitHub 릴리스(파일 첨부)는 안 씀 — `gh`가 없고 배포 경로는 맥 `/download/` 하나. 태그만 남김.
 - 서명 안 한 exe라 처음 실행 때 SmartScreen "Windows의 PC 보호" → [추가 정보] → [실행]. 받기 페이지에 안내.
 - **서버 주소 자동 채우기**: 설정에 주소가 비어 있을 때만, exe의 `:Zone.Identifier` 스트림 `HostUrl`이
